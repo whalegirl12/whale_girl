@@ -10,7 +10,7 @@
   try { explicitTheme = ['light', 'dark'].includes(localStorage.getItem('whale-theme')); } catch (_) { /* 存储不可用仍可切换。 */ }
   function updateThemeLabel() {
     themeButton.setAttribute('aria-label', root.dataset.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题');
-    document.querySelector('meta[name="theme-color"]').content = root.dataset.theme === 'dark' ? '#191c1a' : '#ffffff';
+    document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--bg').trim();
   }
   themeButton.addEventListener('click', () => {
     requestedTheme = requestedTheme === 'dark' ? 'light' : 'dark';
