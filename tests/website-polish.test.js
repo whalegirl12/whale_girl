@@ -25,6 +25,14 @@ for (const background of ['bg', 'surface', 'surface-raised']) {
 }
 assert.ok(contrast(colors['button-text'], colors.button) >= 4.5);
 assert.match(home, /data-whale-mark/);
+const welcome = home.match(/<section class="welcome"[\s\S]*?<\/section>/)[0];
+assert.match(welcome, /href="\.\/downloads\/"/, '首屏直达下载中心');
+assert.match(welcome, /href="\.\/guide\/#install"/, '首屏直达安装教程');
+assert.match(welcome, /src="\.\/images\/whale-summer\.webp"/);
+assert.ok(fs.existsSync(path.join(root, 'website/images/whale-summer.webp')));
+const thanks = home.match(/<section [^>]*id="supporters"[\s\S]*?<\/section>/)[0];
+assert.match(thanks, /<ol [^>]*从早到晚[^>]*>\s*<li>[^<]+<\/li>/, '公开致谢按发电先后展示昵称');
+assert.match(thanks, /https:\/\/ifdian\.net\/a\/Banan1ce\?tab=sponsor/);
 assert.doesNotMatch(build, /data-whale-mark/, '子页面不再重复输出品牌标识');
 assert.match(home, /polish\.css/);
 assert.match(build, /polish\.css/);

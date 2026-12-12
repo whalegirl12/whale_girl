@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#191c1a">
+  <meta name="theme-color" content="#ffffff">
   <meta name="description" content="认识鲸鲸 Whale Girl：有记忆、有个性的开源 AI 微信伙伴。下载 Windows 版与历史版本，探索社区插件，认识开发团队。">
-  <title>鲸鲸 Whale Girl — 让陪伴，有了回响。</title>
+  <title>鲸鲸 Whale Girl — 住在微信里的开源 AI 伙伴</title>
   <link rel="canonical" href="https://wgirl.zyyc.cc/">
   <link rel="icon" href="./images/launcher-icon.png" type="image/png">
   <link rel="apple-touch-icon" href="./images/launcher-icon.png">
@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./pages.css">
   <link rel="stylesheet" href="./polish.css">
+  <link rel="stylesheet" href="./home.css">
   <script src="./site-motion.js" defer></script>
   <script src="./site.js" defer></script>
   <script src="./motion.js" defer></script>
@@ -29,68 +30,52 @@
     </nav>
   </header>
   <main id="main">
-    <div class="journey">
-    <section class="hero" id="home">
-      <div class="hero-grid" aria-hidden="true"></div>
-      <div class="hero-copy wrap">
-        <a class="release-pill" href="#updates"><span class="status-dot"></span> <!-- release:hero -->探索最新版本<!-- /release:hero --> <span aria-hidden="true">↗</span></a>
-        <p class="eyebrow"><span class="hero-whale-mark" data-whale-mark><img src="./images/launcher-icon.png" alt="" width="40" height="40"><strong>鲸鲸</strong><span>A REAL CONNECTION.</span></span></p>
-        <h1>让陪伴，<br class="mobile-break">有了<span class="gradient-text">回响。</span></h1>
-        <p class="hero-description">不止回答你的问题。<br>记住你的日常，接住你的情绪，偶尔还会和你斗嘴。<br class="desktop-break">认识鲸鲸，你的开源 AI 微信伙伴。</p>
-        <div class="hero-buttons"><a class="button" href="#download">遇见鲸鲸 <span aria-hidden="true">↓</span></a><a class="text-link" href="#features">看看她有什么不同 <span aria-hidden="true">↗</span></a></div>
+    <section class="welcome" id="home" aria-labelledby="welcome-title">
+      <div class="hero-art seaside" aria-hidden="true">
+        <img src="./images/whale-summer.webp" width="1902" height="827" alt="" fetchpriority="high">
       </div>
-      <div class="hero-art" aria-label="一只珍珠质感的鲸鱼，漂浮在流动的深海光轨上">
-        <div class="orbital orbital-one"></div><div class="orbital orbital-two"></div><div class="ocean-glow"></div>
-        <span class="star star-one"></span><span class="star star-two"></span><span class="star star-three"></span>
-        <img class="whale" src="./whale.svg" alt="流线型珍珠青色鲸鱼" width="640" height="420" fetchpriority="high">
-        <div class="floating-message message-one"><span class="message-avatar">W.</span><div><span class="message-name">鲸鲸 <i>现在</i></span><p>今天也有好好吃饭吗？</p></div></div>
-        <div class="floating-message message-two"><span class="tiny-spark" aria-hidden="true">✧</span><div><span class="message-name">不只是对话</span><p>是被记住的小事。</p></div></div>
-        <span class="art-caption">DESIGNED TO CONNECT · BUILT TO REMEMBER</span>
-      </div>
-      <div class="hero-bottom wrap"><span>开源。自由。带一点小脾气。</span><a href="#features">向下探索 <span aria-hidden="true">↓</span></a></div>
-    </section>
-
-    <div class="home-overview wrap"><!-- hub:overview --><p>下载正式版，发现社区插件，认识开发团队。</p><!-- /hub:overview --></div>
-    <div class="journey-handoff" aria-hidden="true"><span></span><p>从一个问候，到一段陪伴。</p><span></span></div>
-    <section class="story-section" id="story" aria-label="从相遇到陪伴">
-      <div class="story-stage wrap">
-        <div class="story-visual" aria-hidden="true">
-          <div class="character-aura"></div>
-          <svg class="character-network" viewBox="0 0 500 520" fill="none"><path d="M70 140Q240 25 425 160T380 430Q210 520 75 355T70 140Z"/><path d="M85 355 165 420 380 430 425 160 320 90 70 140"/><circle cx="70" cy="140" r="5"/><circle cx="425" cy="160" r="4"/><circle cx="380" cy="430" r="5"/><circle cx="165" cy="420" r="3"/></svg>
-          <div class="character-orbit"><i></i><i></i></div>
-          <div class="character-bob"><div class="character-portrait">
-            <img class="character-pose is-current" src="./images/whale-girl-meet.webp" alt="" width="672" height="376" decoding="async">
-            <img class="character-pose" src="./images/whale-girl-remember.webp" alt="" width="645" height="651" decoding="async">
-            <img class="character-pose" src="./images/whale-girl-companion.webp" alt="" width="633" height="633" decoding="async">
-            <div class="character-shine"></div>
-          </div><span class="character-name">鲸鲸 <small>WHALE GIRL</small><i></i></span></div>
-          <div class="character-scene is-current"><span class="character-chip chip-top"><i></i> 初次见面，请多关照。</span><span class="character-speech">在呀，等你好久了。<b>✧</b></span><span class="character-spark spark-a">✦</span><span class="character-spark spark-b">✧</span></div>
-          <div class="character-scene"><span class="character-chip chip-top"><i></i> 记忆，慢慢连成线。</span><span class="character-speech">这件小事，我记得。<b>✧</b></span><span class="character-chip chip-memory">你的日常</span><span class="character-spark spark-b">✧</span></div>
-          <div class="character-scene"><span class="character-chip chip-top"><i></i> 陪伴，是有回应的日常。</span><span class="character-speech">才没有偷偷想你呢。<b>♡</b></span><span class="character-spark spark-a">♡</span><span class="character-spark spark-b">✧</span></div>
-          <span class="story-coordinate">WHALE GIRL / A CONTINUOUS CONNECTION</span>
+      <div class="welcome-inner wrap">
+        <a class="version-link" href="#updates"><i></i><!-- release:hero -->探索最新版本<!-- /release:hero --><span aria-hidden="true">→</span></a>
+        <h1 id="welcome-title">嗨，我是<span data-whale-mark>鲸鲸</span></h1>
+        <p class="intro-line">住在微信里的开源 AI 伙伴</p>
+        <p class="intro-detail">记得你随口说过的小事，偶尔也会跟你斗嘴。<br>想说点什么，给我发条微信就好。</p>
+        <div class="welcome-links">
+          <a class="button" href="./downloads/">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 4 11 2.8V11H2Zm11-1.5L22 1v10h-9ZM2 13h9v8.2L2 20Zm11 0h9v10l-9-1.5Z"/></svg>
+            下载 Windows 版
+          </a>
+          <a class="button secondary" href="./guide/#install">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>
+            安装教程
+          </a>
         </div>
-        <div class="story-content"><p class="eyebrow">A CONNECTION THAT GROWS</p><div class="story-captions">
-          <div class="story-caption"><span class="story-number">01 / 遇见</span><h2>从一句「在吗」，<br>开始。</h2><p>一个回应，一段对话。<br>让平常的日子，多一个可以分享的伙伴。</p></div>
-          <div class="story-caption"><span class="story-number">02 / 记住</span><h2>聊过的日常，<br>慢慢有了回响。</h2><p>把你说过的小事，连成对话的线索。<br>下一次见面，不必重新认识。</p></div>
-          <div class="story-caption"><span class="story-number">03 / 陪伴</span><h2>有话接得住。<br>安静，也懂得。</h2><p>有自己的个性，也有恰到好处的分寸。<br>这就是鲸鲸想带给你的日常。</p></div>
-        </div></div>
+        <p class="platform">Windows 10 / 11 <b>·</b> 免费开源 <b>·</b> 本地运行</p>
       </div>
     </section>
-    </div>
 
-    <section class="section wrap" id="features">
-      <div class="section-heading reveal"><div><p class="eyebrow">MORE THAN A CHATBOT</p><h2>聪明之外，<br>还有一点<span class="muted">可爱。</span></h2></div><p>好的陪伴，不必每句都很厉害。<br>懂得什么时候接话，什么时候安静，就很好。</p></div>
-      <div class="feature-grid">
-        <article class="feature-card memory-card reveal"><div class="card-top"><span class="overline">01 / 持续记忆</span><span aria-hidden="true">↗</span></div><h3>你随口说的，<br>她放在心上。</h3><p>私聊里的小偏好，群聊中的共同话题。<br>通过事实记忆与历史摘要，让对话有迹可循。</p><div class="memory-visual" aria-hidden="true"><span class="memory-line"></span><span class="memory-node">第一次见面</span><span class="memory-node">你的日常</span><span class="memory-node active">我们的故事 <i>✧</i></span></div><span class="card-footnote">每一次聊天，都不必从自我介绍开始。</span></article>
-        <article class="feature-card personality-card reveal"><div class="card-top"><span class="overline">02 / 鲜活个性</span><span aria-hidden="true">↗</span></div><h3>有时很甜。<br>有时，嘴硬。</h3><p>短句、有情绪、有自己的说话节奏。<br>让聊天多一点灵气，少一点机械感。</p><div class="sample-chat" aria-label="示意对话"><span class="chat-user">你是不是偷偷想我了</span><span class="chat-whale">才没有</span><span class="chat-whale">……所以你今天怎么来这么晚</span><small>人设对话示意 · 实际回复由模型生成</small></div></article>
-        <article class="feature-card compact-card reveal"><span class="feature-symbol" aria-hidden="true">◎</span><span class="overline">03 / 与世界保持连接</span><h3>聊今天，也懂当下。</h3><p>按需联网搜索，关注热榜与新鲜事。让话题从日常，延伸到更大的世界。</p></article>
-        <article class="feature-card compact-card reveal"><span class="feature-symbol" aria-hidden="true">⌘</span><span class="overline">04 / 选择权交给你</span><h3>你的模型。你的节奏。</h3><p>支持 DeepSeek、GLM、Qwen 与本地 Ollama。通过桌面启动器，管理你的鲸鲸。</p></article>
+    <section class="highlights wrap" id="features" aria-label="鲸鲸的功能">
+      <div class="highlights-list" id="story">
+        <article class="story-caption">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11c0 4.4-3.9 8-8.7 8a10 10 0 0 1-4.1-.9L3 20l1.4-4.8A7.5 7.5 0 0 1 3 11c0-4.4 3.9-8 8.8-8s8.7 3.6 8.7 8Z"/><path d="M8.3 10.2v.3m7-.3v.3m-5.7 2.4q2.2 2.1 4.4 0"/></svg>
+          <h2>聊得来</h2>
+          <p>私聊能接着上次的话题，群里喊声「鲸鲸」，她也会搭话。</p>
+        </article>
+        <article class="story-caption">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h13a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 14h16M8 8.3c0-2.4 2.8-2.9 4-1.1 1.2-1.8 4-1.3 4 1.1 0 2-2.2 3.4-4 4.8-1.8-1.4-4-2.8-4-4.8Z"/></svg>
+          <h2>记得住</h2>
+          <p>你说过的偏好，鲸鲸会记在本地。下次聊天，就不用从头说起。</p>
+        </article>
+        <article class="story-caption">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3c.9 6.3 2 7.6 8 9-6 1.4-7.1 2.7-8 9-.9-6.3-2-7.6-8-9 6-1.4 7.1-2.7 8-9ZM19 2v6m-3-3h6m-3 11v5m-2.5-2.5h5"/></svg>
+          <h2>有个性</h2>
+          <p>选个喜欢的人设，改改她的语气，再配上专属的声音和表情包。</p>
+        </article>
       </div>
-      <div class="model-strip reveal"><span>一个伙伴，多种可能</span><div>DeepSeek <b aria-hidden="true">·</b> GLM <b aria-hidden="true">·</b> Qwen <b aria-hidden="true">·</b> Ollama <b aria-hidden="true">·</b> OpenAI-compatible</div></div>
     </section>
+    <div class="home-overview wrap"><!-- hub:overview --><p>下载正式版，发现社区插件，认识开发团队。</p><!-- /hub:overview --></div>
 
     <section class="updates-section" id="updates"><div class="wrap">
-      <div class="section-heading reveal"><div><p class="eyebrow">THE NEXT CHAPTER</p><h2>每一次更新，<br>都更靠近你。</h2></div><a class="text-link" href="./downloads/">全部发行版本 <span aria-hidden="true">↗</span></a></div>
+      <div class="section-heading reveal"><div><h2>最近更新</h2></div><a class="text-link" href="./downloads/">全部发行版本 <span aria-hidden="true">↗</span></a></div>
       <article class="report-card reveal">
         <div class="report-art" aria-hidden="true"><span class="report-kicker">WHALE GIRL / RELEASE NOTES</span><span class="report-version"><!-- release:version -->Release<!-- /release:version --></span><div class="report-ring"></div><span class="overline">SMALL DETAILS.<br>BIG DIFFERENCE.</span></div>
         <div class="report-copy"><span class="tag">最新正式发行</span><h3><!-- release:title -->鲸鲸版本更新<!-- /release:title --></h3><p><!-- release:summary -->到 GitHub 查看最新正式版本与更新说明。<!-- /release:summary --></p><button class="text-link" data-article="report">阅读这次更新 <span aria-hidden="true">↗</span></button></div>
@@ -104,18 +89,46 @@
     </div></section>
 
 
-    <section class="section wrap" id="plugins"><div class="section-heading reveal"><div><p class="eyebrow">A GROWING COMMUNITY</p><h2>给鲸鲸，<br>更多可能。</h2></div><a class="text-link" href="./plugins/">探索插件市场 <span aria-hidden="true">↗</span></a></div><!-- hub:plugins --><p>发现社区创作的人设、工具与消息插件。</p><!-- /hub:plugins --></section>
+    <section class="section wrap" id="plugins"><div class="section-heading reveal"><div><h2>社区插件</h2></div><a class="text-link" href="./plugins/">探索插件市场 <span aria-hidden="true">↗</span></a></div><!-- hub:plugins --><p>发现社区创作的人设、工具与消息插件。</p><!-- /hub:plugins --></section>
 
-    <section class="section wrap" id="team"><div class="section-heading reveal"><div><p class="eyebrow">THE PEOPLE BEHIND THE WHALE</p><h2>团队成员</h2></div><a class="text-link" href="./team/">听听我们的寄语 <span aria-hidden="true">↗</span></a></div><!-- hub:team --><p>不同的分工，同一个心愿。</p><!-- /hub:team --></section>
+    <section class="section wrap" id="team"><div class="section-heading reveal"><div><h2>团队成员</h2></div><a class="text-link" href="./team/">听听我们的寄语 <span aria-hidden="true">↗</span></a></div><!-- hub:team --><p>不同的分工，同一个心愿。</p><!-- /hub:team --></section>
 
-    <section class="wrap home-support"><div><p class="eyebrow">A LITTLE ENCOURAGEMENT</p><h2>喜欢鲸鲸，<br>也是一种支持。</h2><p>给鲸鲸，也给创造她的人，一点鼓励。</p></div><a class="button secondary" href="./support/">支持团队创作 <span aria-hidden="true">↗</span></a></section>
+    <section class="wrap supporters" id="supporters" aria-labelledby="supporters-title">
+      <div class="supporters-heading">
+        <div>
+          <h2 id="supporters-title">谢谢你们，陪鲸鲸一起长大</h2>
+          <p>感谢每一位在爱发电支持鲸鲸的朋友，也谢谢选择匿名的你。</p>
+        </div>
+        <a class="text-link" href="https://ifdian.net/a/Banan1ce?tab=sponsor" target="_blank" rel="noopener noreferrer">爱发电公开榜单 <span aria-hidden="true">↗</span></a>
+      </div>
+      <ol aria-label="爱发电支持者，按最近一次发电从早到晚排列">
+        <li>爱发电用户_68752</li>
+        <li>Eugenius_Belyaev</li>
+        <li>爱发电用户_c2d88</li>
+        <li>爱发电用户_D5NM</li>
+        <li>阿哩</li>
+        <li>爱发电用户_1dc25</li>
+        <li>爱发电用户_6e2b5</li>
+        <li>ghostrike</li>
+        <li>爱发电用户_Xc7j</li>
+        <li>爱发电用户_kNdD</li>
+        <li>爱发电用户_a5c15</li>
+        <li>爱发电用户_173fc</li>
+        <li>鱼芊芊</li>
+        <li>爱发电用户_7cPV</li>
+        <li>安稳</li>
+        <li>芝麻酱</li>
+      </ol>
+      <p class="supporters-note">按最近一次发电从早到晚排列 · 更新于 <time datetime="2026-12-12">2026 年 12 月 12 日</time></p>
+    </section>
+    <section class="wrap home-support"><div><h2>支持鲸鲸</h2><p>分享使用体验、反馈问题，或为团队的开发工作提供赞助。</p></div><a class="button secondary" href="./support/">支持团队创作 <span aria-hidden="true">↗</span></a></section>
 
-    <section class="download-section" id="download"><div class="download-glow" aria-hidden="true"></div><div class="wrap reveal"><p class="eyebrow">YOUR NEXT HELLO STARTS HERE</p><h2>下一句「在吗」，<br><span class="gradient-text">有人回应。</span></h2><p>把鲸鲸带回你的日常。</p><a class="button download-button" href="./downloads/"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m2 4 9-1v8H2Zm11-1 9-1v9h-9ZM2 13h9v8l-9-1Zm11 0h9v9l-9-1Z"/></svg>下载 Windows 版 <span aria-hidden="true">↗</span></a><span class="download-meta">Windows 10 / 11 · 开源 · AGPL-3.0 · 官方 GitHub Releases</span><div class="download-notes"><p>在下载中心选择正式发行版本和对应安装包。你需要准备已登录的微信账号与模型 API Key，模型服务可能另行收费。</p><a href="./downloads/">查看完整下载历史 ↗</a><a href="./guide/">使用教程 ↗</a><a id="phone-control" href="./guide/#phone-control">手机远程控制 ↗</a><a href="https://github.com/whalegirl12/whale_girl" target="_blank" rel="noopener noreferrer">从源码开始 ↗</a></div></div></section>
+    <section class="download-section" id="download"><div class="download-glow" aria-hidden="true"></div><div class="wrap reveal"><h2>把鲸鲸带到微信里</h2><a class="button download-button" href="./downloads/"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m2 4 9-1v8H2Zm11-1 9-1v9h-9ZM2 13h9v8l-9-1Zm11 0h9v9l-9-1Z"/></svg>下载 Windows 版 <span aria-hidden="true">↗</span></a><span class="download-meta">Windows 10 / 11 · 开源 · AGPL-3.0 · 官方 GitHub Releases</span><div class="download-notes"><p>在下载中心选择正式发行版本和对应安装包。你需要准备已登录的微信账号与模型 API Key，模型服务可能另行收费。</p><a href="./downloads/">查看完整下载历史 ↗</a><a href="./guide/">使用教程 ↗</a><a id="phone-control" href="./guide/#phone-control">手机远程控制 ↗</a><a href="https://github.com/whalegirl12/whale_girl" target="_blank" rel="noopener noreferrer">从源码开始 ↗</a></div></div></section>
 
-    <section class="about-section wrap" id="about"><div><p class="eyebrow">OPEN BY NATURE</p><h2>关于鲸鲸。</h2><p>Whale Girl 是一个开源 AI 微信陪伴项目。以蓝发鲸鱼娘为人设，连接兼容 OpenAI 接口的模型，用桌面启动器管理对话、记忆和日常功能。</p><p class="fine-print">图标原创角色作者：上善无形；本项目图标为二创作品。</p></div><div class="about-facts"><div><span>许可证</span><strong>AGPL-3.0</strong></div><div><span>内核</span><strong>Node.js · 零 npm 运行时依赖</strong></div><div><span>桌面端</span><strong>Windows · WPF</strong></div><div><span>记忆存储</span><strong>本地保存，由你管理</strong></div></div></section>
+    <section class="about-section wrap" id="about"><div><p class="eyebrow">OPEN BY NATURE</p><h2>关于鲸鲸。</h2><p>Whale Girl 是一个开源 AI 微信陪伴项目。支持 DeepSeek、GLM、Qwen、本地 Ollama 和兼容 OpenAI 接口的模型。你可以用桌面启动器管理对话、记忆和联网搜索。</p><p class="fine-print">图标原创角色作者：上善无形；本项目图标为二创作品。</p></div><div class="about-facts"><div><span>许可证</span><strong>AGPL-3.0</strong></div><div><span>内核</span><strong>Node.js · 零 npm 运行时依赖</strong></div><div><span>桌面端</span><strong>Windows · WPF</strong></div><div><span>记忆存储</span><strong>本地保存，由你管理</strong></div></div></section>
     <!-- hub:thanks --><p class="thanks-line wrap">感谢每一位为鲸鲸贡献代码、提交问题、分享建议、参与测试和完善文档的朋友。</p><!-- /hub:thanks -->
   </main>
-  <footer class="footer wrap"><div class="footer-top"><a class="brand" href="#home"><img class="brand-icon" src="./images/launcher-icon.png" alt="" width="256" height="256">鲸鲸 <span class="brand-en">Whale Girl</span></a><span>A little whale in your digital world.</span><a href="https://github.com/whalegirl12/whale_girl" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div><div class="footer-bottom"><span>© <span id="year">2026</span> Whale Girl. 开源，让美好继续发生。</span><div><a href="./support/transparency/">打赏公示</a><a href="https://github.com/whalegirl12/whale_girl/blob/main/docs/PRIVACY.md" target="_blank" rel="noopener noreferrer">隐私说明</a><a href="https://github.com/whalegirl12/whale_girl/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">开源许可</a><a href="#home">回到顶部 ↑</a></div></div></footer>
+  <footer class="footer wrap"><div class="footer-top"><a class="brand" href="#home"><img class="brand-icon" src="./images/launcher-icon.png" alt="" width="256" height="256">鲸鲸 <span class="brand-en">Whale Girl</span></a><span>A little whale in your digital world.</span><a href="https://github.com/whalegirl12/whale_girl" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div><div class="footer-bottom"><span>© <span id="year">2026</span> Whale Girl. 开源，让美好继续发生。</span><div><a href="#supporters">打赏致谢</a><a href="./support/transparency/">打赏公示</a><a href="https://github.com/whalegirl12/whale_girl/blob/main/docs/PRIVACY.md" target="_blank" rel="noopener noreferrer">隐私说明</a><a href="https://github.com/whalegirl12/whale_girl/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">开源许可</a><a href="#home">回到顶部 ↑</a></div></div></footer>
   <dialog id="article-dialog" aria-labelledby="article-title">
     <div class="dialog-top"><span class="eyebrow">RELEASE NOTES</span><button class="icon-button" id="close-dialog" aria-label="关闭更新报告">×</button></div>
     <h2 id="article-title"><!-- release:dialog-title -->鲸鲸版本更新<!-- /release:dialog-title --></h2>
