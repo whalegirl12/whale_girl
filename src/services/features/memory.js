@@ -20,14 +20,19 @@ function create(runtime) {
     const readiness = runtime.store.readiness?.();
     if (readiness && readiness.ok === false) throw error('memory_unavailable');
   };
-  const keyOf = (chatId, chatType) => `wechat:${sessionKey(runtime.config, chatId, chatType)}`;
+  // 会话键的通道前缀必须跟消息写入时一致：网页/手机对话写的是 web:u:…，微信才是 wechat:u:…。
+  // 以前写死 wechat，网页会话里召回永远是 0 命中，还会顺手建出一个空的 wechat 会话。
+  // 旧调用方只给 chatId 时仍按 wechat 处理；platform 只接受实际存在的两种通道。
+  const PLATFORMS = new Set(['wechat', 'web']);
+  const platformOf = input => (PLATFORMS.has(input?.platform) ? input.platform : 'wechat');
+  const keyOf = (platform, chatId, chatType) => `${platform}:${sessionKey(runtime.config, chatId, chatType)}`;
 
   return {
     'memory.recent@1': input => {
       const chatId = text(input.chatId, 120);
       if (!chatId) throw error('invalid_host_capability_input');
       ready();
-      const rows = runtime.store.messages(keyOf(chatId, input.chatType),
+      const rows = runtime.store.messages(keyOf(platformOf(input), chatId, input.chatType),
         Math.max(1, Math.min(50, Number(input.limit) || 12)));
       return { messages: rows.map(row => ({ ...messageProjection(row),
         ...(input.includeIdentity === true ? { uid: text(row.uid, 120), name: text(row.name, 80) } : {}),
@@ -45,7 +50,7 @@ function create(runtime) {
       if (!chatId || !query) throw error('invalid_host_capability_input');
       ready();
       const limit = Math.max(1, Math.min(20, Math.trunc(Number(body.limit)) || 5));
-      const hits = runtime.store.searchArchive(keyOf(chatId, body.chatType), query, { topK: limit }) || [];
+      const hits = runtime.store.searchArchive(keyOf(platformOf(body), chatId, body.chatType), query, { topK: limit }) || [];
       return {
         ok: true,
         items: hits.map(hit => ({
@@ -68,7 +73,7 @@ function create(runtime) {
       const content = String(body.text ?? '').replace(/\u0000/g, '').trim().slice(0, 2000);
       if (!chatId || !content) throw error('invalid_host_capability_input');
       ready();
-      const key = keyOf(chatId, body.chatType);
+      const key = keyOf(platformOf(body), chatId, body.chatType);
       const mode = body.mode === 'note' ? 'note' : 'message';
       if (mode === 'note') {
         const uid = text(body.uid, 120).trim();

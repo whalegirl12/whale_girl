@@ -7,6 +7,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 149 | 网页/手机对话里问「你还记得我们聊过什么吗」，她翻不到刚聊过的内容，还会多出一个空的微信会话 | 记忆能力把会话键写死成 `wechat:` 前缀，而网页对话写在 `web:` 下；`memory_recall` 直接复用这个能力 | 记忆能力按可选 `platform`（wechat/web，默认 wechat）拼会话键，聊天工具传入当前消息的通道；网页会话召回正常且不再新建会话 | 4.5.2 | `tests/feature-capabilities-memory.test.js`、`tests/agent-host-tools.test.js` |
 | 148 | 问她「你有啥工具」时她按人设否认自己能查，或者把能查的说成不能；关掉联网后仍会说「我能搜网页」 | 工具只以接口层的 function 定义下发，system 提示词里没有任何工具清单；人设又写着「普通女生、不是助手」，走文本协议的接口看到的只是一段 JSON，更不会把它当成自己的能力 | 用同一份 `chatAgentTools.catalog()` 生成「你能用的工具」块随 system 下发：只列本轮真正会公布的工具、一句人话用途和每轮调用上限；关开关、撤授权、换模型时清单同步变化，不自述没有的工具 | 4.4.0 | `tests/agent-tool-selfawareness.test.js` |
 | 147 | Docker 切换版本后已显示扫码页却取不到二维码 | 整窗单次检测容易受重绘时机和码区边距影响 | 限定登录控件区域，补边与放大后重试检测，只返回已定位的原始码区 | Docker 未发布 | `tests/test_bridge_linux_login.py`、`tests/test_bridge_linux_login_actions.py` |
 | 146 | Linux 私聊索图和模型配图只发文字 | 发件箱丢失预留任务，手动队列不列出预留图片 | 保存任务引用并按原会话校验领取，纯图跳过文字，图文分阶段确认 | Linux 未发布 | `tests/test_bridge_linux_sticker_delivery.py` |

@@ -56,8 +56,10 @@ const SPECS = [
     },
     available: ({ bot }) => typeof bot?.store?.searchArchive === 'function',
     async run({ msg, args, invoke }) {
+      // 通道前缀必须跟着消息走：网页/手机对话存在 web:u:…，不传就会去搜 wechat 里一个不存在的会话。
       const out = await invoke('memory.recall@1', {
-        chatId: msg.chatId, chatType: msg.chatType, query: line(args.query, 200), limit: 5,
+        platform: msg.platform || 'wechat', chatId: msg.chatId, chatType: msg.chatType,
+        query: line(args.query, 200), limit: 5,
       });
       const items = (Array.isArray(out?.items) ? out.items : []).slice(0, 3)
         .map(item => ({ text: clip(item?.text, 800), ...(Number(item?.ts) ? { ts: Number(item.ts) } : {}) }));
@@ -79,13 +81,23 @@ const SPECS = [
     available: ({ bot }) => Boolean(bot?.contacts),
     async run({ args, invoke }) {
       const out = await invoke('contacts.search@1', { q: line(args.query, 40), type: args.type || 'all' });
-      const items = (Array.isArray(out?.items) ? out.items : []).slice(0, 8).map(item => ({
-        name: line(item?.label || item?.name, 40),
-        remark: line(item?.remark, 40),
-        isGroup: bool(item?.isGroup),
-      }));
+      const all = Array.isArray(out?.items) ? out.items : [];
+      const items = all.slice(0, 8).map(item => {
+        // 没有昵称/备注的联系人，联系人缓存会拿 wxid 兜底当名字；这类值不能流到模型输入里。
+        const hidden = String(item?.wxid || item?.wechatId || '');
+        const visible = value => {
+          const text = line(value, 40);
+          return text && text !== hidden ? text : '';
+        };
+        return {
+          name: visible(item?.label) || visible(item?.name) || '未命名',
+          remark: visible(item?.remark),
+          isGroup: bool(item?.isGroup),
+        };
+      });
       // wxid、账号目录、wechatId 一律不出：模型只需要「叫什么、是不是群」。
-      return { total: Number(out?.total) || items.length, items };
+      // total 是这次搜索命中的条数（搜索接口给的是整本通讯录的总数，拿它会让模型说成「匹配到几千个」）。
+      return { total: all.length, items };
     },
   },
   {
@@ -103,7 +115,8 @@ const SPECS = [
           online: bool(bridge.online),
           uia: bridge.uia == null ? null : bool(bridge.uia),
           ffmpeg: bridge.ffmpeg == null ? null : bool(bridge.ffmpeg),
-          lastSeenSec: Number.isFinite(Number(bridge.lastSeenSec)) ? Number(bridge.lastSeenSec) : null,
+          lastSeenSec: bridge.lastSeenSec == null ? null
+            : (Number.isFinite(Number(bridge.lastSeenSec)) ? Number(bridge.lastSeenSec) : null),
         };
       } catch { out.bridge = { online: false, reason: 'no_gateway' }; }
       try {
@@ -196,6 +209,10 @@ const SPECS = [
       }
       if (!CONSENT[args.action] || !CONSENT[args.action].test(said)) {
         return { ok: false, reason: 'needs_master_word', hint: '主人这条没明确让你去互动；先问一句要不要点，别自己动手' };
+      }
+      // 「赞」这个字同时出现在赞和取消赞里：主人说的是取消，模型填了 like 时不能当成同意。
+      if (args.action === 'like' && /(取消|撤回|撤了)[^。！？\n]{0,4}赞/.test(said)) {
+        return { ok: false, reason: 'action_mismatch', hint: '主人说的是取消赞，动作选反了' };
       }
       const content = line(args.content, 300);
       if ((args.action === 'comment' || args.action === 'reply') && !content) {

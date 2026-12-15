@@ -68,23 +68,25 @@ test('memory_recall：宿主注入会话标识，结果只留 3 条且截断', a
   } });
   const out = await toolOf(bot, 'memory_recall').execute({ query: '  旧项目  ' }, {});
   assert.deepEqual(calls[0], ['memory.recall@1',
-    { chatId: 'wx-1', chatType: 'private', query: '旧项目', limit: 5 }]);
+    { platform: 'wechat', chatId: 'wx-1', chatType: 'private', query: '旧项目', limit: 5 }]);
   assert.equal(out.found, 3);
   assert.equal(out.items[0].text.length, 801); // 800 + 省略号
   assert.equal(out.items[0].ts, 111);
 });
 
-test('contact_lookup：不回 wxid / 账号目录 / wechatId', async () => {
+test('contact_lookup：不回 wxid / 账号目录 / wechatId，没名字的也不拿 wxid 顶替', async () => {
   const { bot } = makeBot({ modules: { contacts: {} }, hosts: {
-    'contacts.search@1': () => ({ ok: true, account: 'wxid_self', total: 1, items: [
+    'contacts.search@1': () => ({ ok: true, account: 'wxid_self', total: 7, items: [
       { wxid: 'wxid_a', wechatId: 'zhangsan_wx', name: '张三', remark: '老张', isGroup: false, label: '老张' },
+      { wxid: 'wxid_noname', name: 'wxid_noname', remark: '', isGroup: false, label: 'wxid_noname' },
     ] }),
   } });
   const out = await toolOf(bot, 'contact_lookup').execute({ query: '老张' }, {});
   const text = JSON.stringify(out);
   assert.doesNotMatch(text, /wxid|zhangsan/);
-  assert.equal(out.total, 1);
+  assert.equal(out.total, 2, 'total 是命中条数，不是整本通讯录的总数');
   assert.deepEqual(out.items[0], { name: '老张', remark: '老张', isGroup: false });
+  assert.deepEqual(out.items[1], { name: '未命名', remark: '', isGroup: false });
 });
 
 test('self_status：桥接服务不可用时降级，不把异常抛给模型', async () => {
@@ -168,6 +170,39 @@ test('moments_interact：主人说「别点赞」时同样不动手', async () =
   const out = await toolOf(bot, 'moments_interact', msg({ text: '先别给阿螈点赞' }))
     .execute({ action: 'like', publisher: '阿螈', keyword: '海边' }, {});
   assert.equal(out.reason, 'master_declined');
+  assert.deepEqual(calls, []);
+});
+
+test('memory_recall：网页会话带 web 前缀，不搜错 wechat 会话', async () => {
+  const { bot, calls } = makeBot({ hosts: { 'memory.recall@1': () => ({ ok: true, items: [] }) } });
+  await toolOf(bot, 'memory_recall', msg({ platform: 'web', chatId: 'web-1' }))
+    .execute({ query: '西湖' }, {});
+  assert.equal(calls[0][1].platform, 'web');
+  await toolOf(bot, 'memory_recall').execute({ query: '西湖' }, {});
+  assert.equal(calls[1][1].platform, 'wechat');
+});
+
+test('moments_interact：同一轮重复调用只执行一次', async () => {
+  const { bot, calls } = makeBot({ modules: { moments: {} }, hosts: {
+    'wechat.status@1': () => ({ bridge: { online: true, accountOk: true, account: 'wxid_self' } }),
+    'moments.action@1': () => ({ id: 'job-1', status: 'queued' }),
+  } });
+  const tool = toolOf(bot, 'moments_interact', msg({ text: '给阿螈那条点个赞' }));
+  const first = await tool.execute({ action: 'like', publisher: '阿螈', keyword: '海边' }, {});
+  const second = await tool.execute({ action: 'like', publisher: '阿螈', keyword: '海边' }, {});
+  assert.equal(first.ok, true);
+  assert.equal(second.reason, 'already_called');
+  assert.equal(calls.filter(([name]) => name === 'moments.action@1').length, 1);
+});
+
+test('moments_interact：主人说取消赞，模型填 like 时拒绝', async () => {
+  const { bot, calls } = makeBot({ modules: { moments: {} }, hosts: {
+    'wechat.status@1': () => ({ bridge: { online: true, accountOk: true, account: 'wxid_self' } }),
+    'moments.action@1': () => ({ id: 'job-1' }),
+  } });
+  const out = await toolOf(bot, 'moments_interact', msg({ text: '取消阿螈的赞' }))
+    .execute({ action: 'like', publisher: '阿螈', keyword: '海边' }, {});
+  assert.equal(out.reason, 'action_mismatch');
   assert.deepEqual(calls, []);
 });
 

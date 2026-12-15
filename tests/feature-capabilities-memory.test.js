@@ -51,6 +51,29 @@ test('memory.recall@1 检索到历史原文，返回 {items:[{text,ts,score}]}',
   assert.deepEqual(JSON.parse(JSON.stringify(out)), out);
 });
 
+test('memory.recall@1 按 platform 找会话：网页对话不再错查 wechat，也不顺手建会话', async t => {
+  const { dispatcher, store } = fixture(t);
+  store.appendMessage('web:u:webchat', { role: 'user', text: '网页里说过：下周三去苏州', ts: 1760000002000 });
+  const keysBefore = [...store.chatStore.chats.keys()].sort();
+  const out = await dispatcher.invokeHost('memory.recall@1',
+    { platform: 'web', chatId: 'webchat', chatType: 'private', query: '苏州' });
+  assert.equal(out.ok, true);
+  assert.ok(out.items.some(item => item.text.includes('苏州')), JSON.stringify(out));
+  const recent = await dispatcher.invokeHost('memory.recent@1',
+    { platform: 'web', chatId: 'webchat', chatType: 'private', limit: 5 });
+  assert.ok(recent.messages.some(row => String(row.text).includes('苏州')), JSON.stringify(recent));
+  const keysAfter = [...store.chatStore.chats.keys()].sort();
+  assert.ok(!keysAfter.includes('wechat:u:webchat'), '不该顺手建一个空的 wechat 会话');
+  assert.deepEqual(keysAfter.filter(key => !keysBefore.includes(key)), [], '召回不能新建会话');
+  // 旧调用方不带 platform 仍走 wechat，行为不变
+  const legacy = await dispatcher.invokeHost('memory.recall@1', { ...CHAT, query: '龙井虾仁' });
+  assert.ok(legacy.items.length >= 1);
+  // 乱传的 platform 退回 wechat，不会拼出任意会话键
+  const odd = await dispatcher.invokeHost('memory.recall@1',
+    { platform: 'evil', chatId: 'fixture', chatType: 'private', query: '龙井虾仁' });
+  assert.ok(odd.items.length >= 1);
+});
+
 test('memory.recall@1 的输入清洗：缺 chatId / query 或乱传 limit 都不越界', async t => {
   const { dispatcher } = fixture(t);
   await assert.rejects(dispatcher.invokeHost('memory.recall@1', { query: '龙井' }),

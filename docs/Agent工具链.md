@@ -23,9 +23,10 @@
 
 模型只填它该填的字段。会话标识、说话人、桥接账号一律由宿主补：
 
-- `memory_recall` 自动带上当前 `chatId` / `chatType`，不能查别的会话；
-- `moments_interact` 的 `account` 取 `wechat.status@1` 里桥接**当前确认**的账号，模型填了也不认；
-- 朋友圈互动仍按原样要求「发布者准确昵称 + 正文关键词」定位动态，关键词应取自 `moments_read` 读到的正文，不允许凭记忆编。
+- `memory_recall` 自动带上当前 `chatId` / `chatType` / `platform`，不能查别的会话；网页会话按 `web:` 前缀召回，不会错查微信会话；
+- `moments_interact` 的 `account` 取 `wechat.status@1` 里桥接**当前确认**的账号，模型填了也不认；同一个动作类工具每轮只执行一次，重复调用只回 `already_called`；
+- `contact_lookup` 只投影显示名与备注，没有昵称/备注的联系人显示为「未命名」，`total` 是本次搜索命中条数；
+- 朋友圈互动仍按原样要求「发布者准确昵称 + 正文关键词」定位动态，关键词应取自 `moments_read` 读到的正文，不允许凭记忆编；主人说「取消赞」时不会把 `like` 当成同意。
 
 ## 动作类的同意语义
 

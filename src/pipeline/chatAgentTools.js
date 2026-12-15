@@ -67,6 +67,8 @@ function hostTools(bot, msg, onUse) {
     let available = false;
     try { available = spec.available(context) === true; } catch { available = false; }
     if (!available) continue;
+    // 动作类工具每轮只执行一次：同一批调用里模型重复写两条 like，第二次很可能变成取消赞。
+    let acted = false;
     tools.push({
       name: spec.name,
       // host/group 只用于预算和自述分组，不会发给接口（client 只取 name/description/parameters）。
@@ -77,11 +79,17 @@ function hostTools(bot, msg, onUse) {
       parameters: spec.parameters,
       execute: async (args, { signal } = {}) => {
         if (signal?.aborted || !eligible(bot)) throw new Error('agent_tool_disabled');
+        if (spec.group === 'write' && acted) {
+          return { ok: false, reason: 'already_called', hint: '这一轮已经执行过一次了，别重复点' };
+        }
         onUse?.(spec.name);
-        return spec.run({
+        const out = await spec.run({
           bot, msg: context.msg, args: args || {},
           invoke: (name, input, options = {}) => bot.capabilities.invokeHost(name, input, { ...options, signal }),
         });
+        // 只有真的排队成功才算用过：参数不对或桥接离线时，模型纠正后还能再试一次。
+        if (spec.group === 'write' && out?.ok === true) acted = true;
+        return out;
       },
     });
   }
