@@ -78,6 +78,31 @@ test('切换服务不回退旧配置密钥，切回后保留原凭据，清空�
   assert.equal(resolveRuntime(cfg).apiKey, '');
 });
 
+test('停止准备等待记忆任务，超时或仍有未写入数据时不创建快照', async t => {
+  const { prepareStop } = require('../src/services/prepareStop');
+  const backup = require('../src/memory/backup');
+  const events = [];
+  const chat = { dirtySummary: false };
+  let finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const store = {
+    drain: () => pending,
+    flush: () => events.push('flush'),
+    chatStore: { chats: new Map([['fixture', chat]]) },
+  };
+  t.mock.method(backup, 'writeSnapshot', (_config, reason) => { events.push(reason); });
+  assert.equal(await prepareStop({ store }, 10), false);
+  finish();
+  await pending;
+  assert.deepEqual(events, [], '超时后的任务不能异步补写快照');
+  chat.dirtySummary = true;
+  assert.equal(await prepareStop({ store }), false);
+  assert.deepEqual(events, ['flush']);
+  chat.dirtySummary = false;
+  assert.equal(await prepareStop({ store }), true);
+  assert.deepEqual(events, ['flush', 'flush', 'before-stop']);
+});
+
 test('启动器管道正常关闭内核并保存刚收到的会话', { timeout: 15000 }, async (t) => {
   if (pipedSpawnBlocked()) return t.skip(SKIP_REASON);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-shutdown-fix-'));
@@ -117,10 +142,27 @@ test('启动器管道正常关闭内核并保存刚收到的会话', { timeout: 
   const response = await fetch(`http://127.0.0.1:${port}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-bot-token': 'regression-bridge-token' }, body: JSON.stringify({ text: '你好', sessionId: 'shutdown-regression' }) });
   assert.equal(response.status, 200);
   await response.text();
+  // 模拟备份目录不可写，普通停止须保留原进程、允许修好目录后重试。
+  const backups = path.join(root, 'data', 'backups');
+  if (fs.existsSync(backups)) fs.renameSync(backups, backups + '-original');
+  fs.writeFileSync(backups, 'blocked');
+  child.stdin.write('shutdown\n');
+  for (let i = 0; i < 150 && !output.includes('已取消停止'); i++) {
+    assert.equal(child.exitCode, null, output);
+    await new Promise(r => setTimeout(r, 30));
+  }
+  assert.match(output, /已取消停止/);
+  assert.equal(child.exitCode, null);
+  fs.unlinkSync(backups);
   const exited = once(child, 'exit');
-  child.stdin.end('shutdown\n');
+  child.stdin.write('shutdown\n');
   const [code] = await exited;
   assert.equal(code, 0, output);
+  const snapshots = fs.readdirSync(backups).filter(name => name.endsWith('-before-stop.json'));
+  assert.equal(snapshots.length, 1);
+  const snapshot = fs.readFileSync(path.join(backups, snapshots[0]), 'utf8');
+  assert.match(snapshot, /你好/);
+  assert.doesNotMatch(snapshot, /regression-bridge-token/);
   const { Store } = require('../src/memory/store');
   const reopened = new Store({ file: path.join(root, 'data', 'store.json') });
   try { assert.ok(reopened.messages('web:u:shutdown-regression:private', 20).some(m => m.text === '你好')); }

@@ -25,6 +25,7 @@ const { json } = require('./src/http/util');
 const { debugState, debugSessions } = require('./src/services/debug');
 const { statusPayload, replyChannelLabel } = require('./src/services/status');
 const { applySettings } = require('./src/services/settings');
+const { prepareStop } = require('./src/services/prepareStop');
 const probe = require('./src/infra/probe');
 const { watchParentPipe } = require('./src/infra/parentGuard');
 const { describeError } = require('./src/infra/errors');
@@ -385,9 +386,20 @@ async function main() {
   instance.runtime.logger.info(`服务已启动 ${instance.url || '本地 IPC'}，模式=${instance.runtime.llm.isMock ? '演示' : '真实 API'}`);
 
   let stopping = false;
-  const shutdown = async () => {
+  let mustExit = false;
+  const shutdown = async (allowRetry = false) => {
+    // 保存过程中启动器也可能退出，此时不能留下孤儿内核。
+    if (allowRetry !== true) mustExit = true;
     if (stopping) return;
     stopping = true;
+    if (!await prepareStop(instance.runtime)) {
+      if (!mustExit) {
+        console.error('记忆保存或备份未完成，已取消停止。请检查磁盘空间和数据目录权限后重试。');
+        stopping = false;
+        return;
+      }
+      console.error('记忆保存或备份未完成，内核将随父进程或系统信号退出。');
+    }
     console.log('\n🌊 鲸鲸要潜回深海了…');
     await instance.close();
     process.exit(0);
@@ -397,7 +409,7 @@ async function main() {
     const readline = require('node:readline');
     const control = readline.createInterface({ input: process.stdin });
     control.on('line', (line) => {
-      if (line === 'shutdown') void shutdown();
+      if (line === 'shutdown') void shutdown(true);
     });
     // 启动器被强杀时不会发 shutdown，只剩管道关闭。必须把它当成父进程已死，
     // 否则内核会继续占着端口，下次启动就连接到这个孤儿实例。

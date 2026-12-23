@@ -331,6 +331,29 @@ class LauncherAppController extends ChangeNotifier {
     if (_PhoneFeatures.actions.contains(action)) {
       return _phoneFeatures.dispatch(action, payload);
     }
+    // stop-all 仅通过本机已鉴权的控制连接请求，旧启动器遇到未知动作会拒绝。
+    if (action == 'stop-owned-kernel') {
+      final target = payload['pid'];
+      final kernel = _kernel;
+      if (isBusy ||
+          _disposed ||
+          _exiting ||
+          snapshot.externalNode ||
+          !kernelOwned ||
+          kernel == null ||
+          kernel.remote ||
+          kernel.desktopEndpoint == null ||
+          target is! int ||
+          target <= 0 ||
+          kernel.process?.pid != target) {
+        return {'ok': false, 'error': '无法确认自管桌面内核或启动器正在忙'};
+      }
+      await stopAll();
+      return {
+        'ok': kernel.exitCode == 0 && !kernelOwned && !bridgeOwned,
+        'pid': target,
+      };
+    }
     if (!{'start', 'stop', 'restart', 'restart-bridge', 'restart-wechat'}
         .contains(action)) {
       return {'ok': false, 'error': '未知操作'};
@@ -368,7 +391,7 @@ class LauncherAppController extends ChangeNotifier {
       }
     }
     final success = switch (action) {
-      'stop' => !snapshot.nodeUp && !bridgeOwned,
+      'stop' => !kernelOwned && !snapshot.nodeUp && !bridgeOwned,
       'restart-bridge' => bridgeOwned && _bridge != previousBridge,
       _ => snapshot.nodeReady &&
           (!platform.bridgeSupported ||
@@ -594,7 +617,7 @@ class LauncherAppController extends ChangeNotifier {
     }));
   }
 
-  Future<void> _launchBridge() async {
+  Future<void> _launchBridge({bool manual = false}) async {
     if (!snapshot.nodeReady) {
       statusText = '内核尚未就绪，桥接未启动';
       if (!_disposed) notifyListeners();
@@ -605,6 +628,11 @@ class LauncherAppController extends ChangeNotifier {
     if (_disposed || _exiting || shuttingDown || kernel?.exitCode != null) {
       return;
     }
+    final paused = File(p.join(platform.dataDirectory, 'PAUSED'));
+    // 只清理这次手动启动前已有的标记。启动失败或期间再次停止时保留暂停。
+    final pausedAt = manual && platform.isWindows && paused.existsSync()
+        ? paused.lastModifiedSync()
+        : null;
     final child = await platform.startBridge();
     if (_disposed ||
         _exiting ||
@@ -612,6 +640,16 @@ class LauncherAppController extends ChangeNotifier {
         kernel?.exitCode != null) {
       await _stopProcess(child);
       return;
+    }
+    if (pausedAt != null) {
+      try {
+        if (paused.existsSync() && paused.lastModifiedSync() == pausedAt) {
+          paused.deleteSync();
+        }
+      } on FileSystemException {
+        await _stopProcess(child);
+        throw StateError('无法解除桥接暂停，请检查 data/PAUSED 的写入权限');
+      }
     }
     _bridgeKernel = kernel;
     _bridge = child;
@@ -830,7 +868,7 @@ class LauncherAppController extends ChangeNotifier {
           !bridgeOwned) {
         try {
           _cancelRecovery();
-          await _launchBridge();
+          await _launchBridge(manual: true);
           if (bridgeOwned) {
             statusText =
                 snapshot.externalNode ? '检测到外部内核，桥接正在连接微信…' : '内核已启动，桥接正在连接微信…';
@@ -875,7 +913,7 @@ class LauncherAppController extends ChangeNotifier {
           if (force) {
             await _stopProcess(kernel);
           } else {
-            await _shutdownKernel(kernel);
+            await _shutdownKernel(kernel, preserveOnTimeout: true);
           }
         }
         _kernel = null;
@@ -934,6 +972,7 @@ class LauncherAppController extends ChangeNotifier {
       return;
     }
     await stopAll(force: false);
+    if (kernelOwned) return;
     await startAll();
   }
 
@@ -957,7 +996,7 @@ class LauncherAppController extends ChangeNotifier {
       await _stopProcess(_bridge);
       _bridge = null;
       await _ensureKernelReadyForBridge();
-      await _launchBridge();
+      await _launchBridge(manual: true);
       if (bridgeOwned) statusText = '桥接进程已启动，正在连接微信…';
     } catch (error) {
       statusText = '重启桥接失败：$error';
@@ -1001,7 +1040,8 @@ class LauncherAppController extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> _shutdownKernel(LauncherProcessInfo? info) async {
+  Future<void> _shutdownKernel(LauncherProcessInfo? info,
+      {bool preserveOnTimeout = false}) async {
     if (info == null) return;
     if (info.exitCode != null) {
       await _releaseDesktopIpc(info);
@@ -1016,12 +1056,18 @@ class LauncherAppController extends ChangeNotifier {
         await process.stdin.flush().timeout(const Duration(seconds: 1));
       } catch (_) {}
       try {
-        await process.exitCode.timeout(_kernelShutdownTimeout);
+        await process.exitCode.timeout(preserveOnTimeout
+            ? const Duration(seconds: 12)
+            : _kernelShutdownTimeout);
         await _closeProcessStdin(process);
         return;
-      } on TimeoutException {
-        // 正常退出超时后再关闭管道，给内核一次收尾机会。
-      } catch (_) {}
+      } catch (_) {
+        if (preserveOnTimeout) {
+          // 关 stdin 会被内核视为启动器已退出，即使保存失败也会退出。
+          info.stopping = false;
+          throw StateError('内核尚未确认保存，已保留进程。请检查磁盘空间和数据目录权限后重试');
+        }
+      }
 
       await _closeProcessStdin(process);
       try {
@@ -1038,7 +1084,7 @@ class LauncherAppController extends ChangeNotifier {
         await process.exitCode.timeout(const Duration(seconds: 1));
       } catch (_) {}
     } finally {
-      await _releaseDesktopIpc(info);
+      if (info.stopping) await _releaseDesktopIpc(info);
     }
   }
 

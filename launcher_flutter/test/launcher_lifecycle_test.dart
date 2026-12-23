@@ -135,7 +135,9 @@ class _LifecyclePlatform extends LauncherPlatform {
     required this.createKernel,
     this.createBridge,
     this.desktopIpc = false,
-  }) : super(Directory.systemTemp.path, hostPlatform: WindowsHostPlatform());
+    String? root,
+  }) : super(root ?? Directory.systemTemp.path,
+            hostPlatform: WindowsHostPlatform());
 
   final _FakeProcess Function(int index) createKernel;
   final _FakeProcess Function(int index)? createBridge;
@@ -426,6 +428,109 @@ void main() {
     expect(kernel.kills, isNotEmpty);
     expect(controller.kernelOwned, isFalse);
     expect(controller.statusText, contains('超时'));
+  });
+
+  testWidgets('manual launches clear PAUSED, automatic recovery respects it',
+      (tester) async {
+    final root = Directory.systemTemp.createTempSync('whale-pause-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final platform = _LifecyclePlatform(
+      root: root.path,
+      createKernel: (_) => _FakeProcess(label: 'kernel', exitOnShutdown: true),
+      createBridge: (index) => _FakeProcess(label: 'bridge$index'),
+    );
+    final api = _LifecycleApi(() async => platform.kernels.isEmpty
+        ? const LauncherRuntimeSnapshot()
+        : const LauncherRuntimeSnapshot(nodeUp: true, nodeReady: true));
+    final controller = LauncherAppController(platform: platform, api: api);
+    addTearDown(controller.dispose);
+    final paused = File(p.join(platform.dataDirectory, 'PAUSED'));
+    paused.parent.createSync(recursive: true);
+    paused.writeAsStringSync('stop');
+    await _settle(tester, controller.startAll());
+    expect(paused.existsSync(), isFalse);
+    paused.writeAsStringSync('stop');
+    platform.bridges.single.exitWith(7);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    expect(paused.existsSync(), isTrue);
+    expect(platform.bridges, hasLength(1));
+    await _settle(tester, controller.restartBridge());
+    expect(paused.existsSync(), isFalse);
+    platform.bridges.last.exitWith(7);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    expect(platform.bridges, hasLength(3));
+    await _settle(tester, controller.stopAll());
+  });
+
+  testWidgets('restart keeps kernel and IPC when save is not confirmed',
+      (tester) async {
+    final kernel = _FakeProcess(label: 'kernel', pidValue: 42101);
+    final platform = _LifecyclePlatform(
+      createKernel: (_) => kernel,
+      createBridge: (_) => _FakeProcess(label: 'bridge'),
+      desktopIpc: true,
+    );
+    final api = _LifecycleApi(() async {
+      final up = platform.kernels.isNotEmpty && !kernel.exited;
+      return LauncherRuntimeSnapshot(
+        nodeUp: up,
+        nodeReady: up,
+        kernelPid: up ? kernel.pidValue : 0,
+      );
+    });
+    final controller = LauncherAppController(platform: platform, api: api);
+    addTearDown(controller.dispose);
+    await _settle(tester, controller.startAll());
+    final endpoint = platform.endpoints.single;
+    final restart = controller.restartAll();
+    await tester.pump();
+    for (var i = 0; i < 17; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await restart;
+    expect(kernel.kills, isEmpty);
+    expect(kernel.stdinSink.closed, isFalse);
+    expect(platform.kernels, hasLength(1));
+    expect(platform.bridges, hasLength(1));
+    expect(platform.endpoints.single, same(endpoint));
+    expect(controller.kernelOwned, isTrue);
+    expect(controller.statusText, contains('保存'));
+    await _settle(tester, controller.stopAll(force: true));
+    expect(kernel.kills, isNotEmpty);
+  });
+
+  testWidgets('local script can stop only the exact owned desktop kernel',
+      (tester) async {
+    final kernel =
+        _FakeProcess(label: 'kernel', pidValue: 42105, exitOnShutdown: true);
+    final platform = _LifecyclePlatform(
+      createKernel: (_) => kernel,
+      createBridge: (_) => _FakeProcess(label: 'bridge'),
+      desktopIpc: true,
+    );
+    final api = _LifecycleApi(() async {
+      final up = platform.kernels.isNotEmpty && !kernel.exited;
+      return LauncherRuntimeSnapshot(
+          nodeUp: up, nodeReady: up, kernelPid: up ? kernel.pidValue : 0);
+    });
+    final controller = LauncherAppController(platform: platform, api: api);
+    addTearDown(controller.dispose);
+    await _settle(tester, controller.startAll());
+    final wrong =
+        await controller.handlePhoneAction('stop-owned-kernel', {'pid': 42106});
+    expect(wrong['ok'], isFalse);
+    expect(controller.kernelOwned, isTrue);
+    expect(controller.bridgeOwned, isTrue);
+    final response =
+        controller.handlePhoneAction('stop-owned-kernel', {'pid': 42105});
+    await _settle(tester, response.then<void>((_) {}));
+    expect((await response)['ok'], isTrue);
+    expect((await response)['pid'], 42105);
+    expect(controller.kernelOwned, isFalse);
+    expect(kernel.kills, isEmpty);
+    expect(platform.endpoints, isEmpty);
   });
 
   testWidgets('normal stop stops bridge before kernel stdin shutdown',

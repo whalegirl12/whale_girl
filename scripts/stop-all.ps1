@@ -1,6 +1,6 @@
 ﻿# 鲸鲸 · 一键终止所有
 # 停掉：本目录的鲸鲸服务与微信桥接，并写 data\PAUSED 防止被启动器自动拉起
-# 不关闭启动器窗口：请先关掉启动器，再运行 powershell -File scripts\stop-all.ps1
+# 桌面内核通过原启动器保存并停止，不关闭启动器窗口。
 param(
   [switch]$Quiet,
   [string]$AppRoot = ''
@@ -40,15 +40,6 @@ Say '    正在终止鲸鲸的所有进程' 'Cyan'
 Say '  ==========================================' 'Cyan'
 Say ''
 
-# 1) 先立暂停标记：启动器看到它就不会再把桥接拉起来
-try {
-  New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
-  Set-Content -LiteralPath (Join-Path $dataDir 'PAUSED') -Value ([string](Get-Date -Format 'o')) -Encoding UTF8
-  Say '  · 已写入 data\PAUSED（防止自动重启）'
-} catch {
-  Say ('  ! 写 PAUSED 失败：' + $_.Exception.Message) 'Yellow'
-}
-
 $patterns = @(
   @{ Match = 'bridge\__main__.py'; Label = '微信桥接' },
   @{ Match = 'server.js';            Label = '鲸鲸服务' }
@@ -56,7 +47,7 @@ $patterns = @(
 
 function Find-Targets {
   $found = @()
-  $procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue
+  $procs = Get-CimInstance Win32_Process -ErrorAction Stop
   foreach ($p in $patterns) {
     foreach ($proc in $procs) {
       if (-not $proc.CommandLine) { continue }
@@ -75,10 +66,47 @@ function Find-Targets {
       if (-not $underRoot) { continue }
       # 别碰 DeepSeek Harness 自己的子进程，只杀真正跑 server.js 的那个
       if ($proc.Name -eq 'DSH Desktop.exe' -and $p.Match -ne 'server.js') { continue }
-      $found += [pscustomobject]@{ Pid = $proc.ProcessId; Label = $p.Label }
+      $found += [pscustomobject]@{
+        Pid = $proc.ProcessId
+        Label = $p.Label
+        Desktop = $proc.CommandLine -match '(?:^|\s)"?--desktop-pipe"?(?:\s|$)'
+      }
     }
   }
   return $found
+}
+
+# 复用 PhoneControl 的本机鉴权和安装目录标识，不将凭据传给子进程或写进日志。
+function Request-DesktopStop([int]$KernelPid) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes($rootFull.ToUpperInvariant())
+    $id = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
+  } finally { $sha.Dispose() }
+  $file = Join-Path $env:LOCALAPPDATA "WhaleGirlRemoteConsole\launcher-$id.json"
+  $target = Get-Content -LiteralPath $file -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+  if ($target.key -isnot [string] -or $target.key -cnotmatch '^[A-F0-9]{64}$' -or $target.port -lt 1 -or $target.port -gt 65535) { return $false }
+  $client = New-Object Net.Sockets.TcpClient
+  try {
+    $connection = $client.ConnectAsync('127.0.0.1', [int]$target.port)
+    if (-not $connection.Wait(2500)) { return $false }
+    $stream = $client.GetStream()
+    $stream.WriteTimeout = 2500
+    $request = @{ action = 'stop-owned-kernel'; payload = @{ pid = $KernelPid } } | ConvertTo-Json -Compress
+    $message = [Text.Encoding]::UTF8.GetBytes($target.key + ' ' + $request + [char]10)
+    $stream.Write($message, 0, $message.Length)
+    $buffer = New-Object byte[] 4096
+    $length = 0
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    do {
+      if ($length -eq $buffer.Length -or $watch.ElapsedMilliseconds -ge 25000) { return $false }
+      $stream.ReadTimeout = [Math]::Max(1, [int](25000 - $watch.ElapsedMilliseconds))
+      $read = $stream.Read($buffer, $length, $buffer.Length - $length)
+      $length += $read
+    } while ($read -gt 0)
+    $result = [Text.Encoding]::UTF8.GetString($buffer, 0, $length) | ConvertFrom-Json -ErrorAction Stop
+    return ($result.ok -is [bool] -and $result.ok -and $result.pid -eq $KernelPid)
+  } finally { $client.Dispose() }
 }
 
 # 停止前先保存当前记忆；失败时保留服务，避免强杀丢掉尚未写盘的数据。
@@ -87,8 +115,26 @@ try {
   $value = [int](Get-Content -LiteralPath (Join-Path $dataDir 'server-port.txt') -Raw -ErrorAction Stop)
   if ($value -gt 0 -and $value -lt 65536) { $port = $value }
 } catch { }
-$serviceIds = @(Find-Targets | Where-Object { $_.Label -eq '鲸鲸服务' } | ForEach-Object { [int]$_.Pid })
-if ($serviceIds.Count -gt 0) {
+$services = @(Find-Targets | Where-Object { $_.Label -eq '鲸鲸服务' })
+$serviceIds = @($services | ForEach-Object { [int]$_.Pid })
+$desktopStopped = $false
+if ($services.Count -gt 1) {
+  Say '  发现多个内核，无法确认归属，请从启动器停止内核。' 'Yellow'
+  exit 1
+} elseif ($services.Count -eq 1 -and $services[0].Desktop) {
+  try {
+    $owner = Get-Content -LiteralPath (Join-Path $dataDir '.data.lock') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    if ($owner.version -ne 1 -or $owner.host -ine [Environment]::MachineName -or [int]$owner.pid -ne $serviceIds[0]) {
+      throw 'lock'
+    }
+    if (-not (Request-DesktopStop $serviceIds[0])) { throw 'stop' }
+    if (@(Find-Targets).Count -ne 0) { throw 'running' }
+    $desktopStopped = $true
+  } catch {
+    Say '  未确认桌面内核已安全停止，请从启动器停止内核。没有执行强制终止。' 'Yellow'
+    exit 1
+  }
+} elseif ($serviceIds.Count -gt 0) {
   try {
     if (-not $port) { throw '未发现 HTTP 监听记录。若使用桌面本地连接，请从启动器停止内核后再运行此脚本。' }
     $health = Invoke-RestMethod -Uri "http://127.0.0.1:$port/healthz" -TimeoutSec 3 -ErrorAction Stop
@@ -115,6 +161,21 @@ if ($serviceIds.Count -gt 0) {
   }
 }
 
+# 1) 确认目标并完成保存后才允许暂停。失败时不遗留新标记，也不清掉原有暂停。
+try {
+  New-Item -ItemType Directory -Path $dataDir -Force -ErrorAction Stop | Out-Null
+  Set-Content -LiteralPath (Join-Path $dataDir 'PAUSED') -Value ([string](Get-Date -Format 'o')) -Encoding UTF8 -ErrorAction Stop
+  Say '  · 已写入 data\PAUSED（防止自动重启）'
+} catch {
+  Say ('  ! 无法写入暂停标记，不执行强制终止：' + $_.Exception.Message) 'Yellow'
+  exit 1
+}
+
+if ($desktopStopped) {
+  Say '  启动器已确认保存并停止，手动启动或重启桥接即可恢复。' 'Green'
+  exit 0
+}
+
 # 2) 多轮清扫：杀父进程的时候可能正好有子进程在启动，多扫两遍才干净
 $killed = New-Object System.Collections.ArrayList
 for ($pass = 1; $pass -le 3; $pass++) {
@@ -122,6 +183,7 @@ for ($pass = 1; $pass -le 3; $pass++) {
   if ($targets.Count -eq 0) { break }
   foreach ($t in $targets) {
     if ($t.Pid -eq $PID) { continue }
+    if ($t.Desktop -or ($t.Label -eq '鲸鲸服务' -and $serviceIds -notcontains [int]$t.Pid)) { continue }
     $null = & taskkill.exe /PID $t.Pid /T /F 2>&1
     if ($LASTEXITCODE -eq 0) {
       [void]$killed.Add(('{0} pid {1}' -f $t.Label, $t.Pid))
@@ -148,5 +210,5 @@ if ($left.Count -eq 0) {
   Say '  再运行一次这个脚本，或者用任务管理器结束。' 'Yellow'
 }
 Say ''
-Say '  恢复方法：重新打开 WhaleLauncher.exe 点「启动」（它会清掉 data\PAUSED）'
+Say '  恢复方法：在启动器点「启动」或「重启桥接」，桥接启动成功后会清掉 data\PAUSED。'
 Say ''

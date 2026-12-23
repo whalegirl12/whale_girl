@@ -369,6 +369,64 @@ test('factory-reset.ps1 只认本次数据锁 PID 的实际端口健康身份', 
   assert.match(rejected.stdout, /服务未就绪/, rejected.stdout + rejected.stderr);
 });
 
+test('stop-all 桌面管道只接受原启动器的保存停止确认，不强杀或回退旧端口', { timeout: 45000 }, async t => {
+  if (!isWindows) return t.skip('Windows PowerShell');
+  const fixture = makeFixture(t);
+  const stopAll = copyScript('stop-all.ps1', fixture);
+  const crypto = require('node:crypto');
+  const key = crypto.randomBytes(32).toString('hex').toUpperCase();
+  const id = crypto.createHash('sha256').update(fixture.toUpperCase()).digest('hex').toUpperCase();
+  const env = { ...process.env, LOCALAPPDATA: fixture };
+  const file = path.join(fixture, 'server.js');
+  writeFile(file, "console.log('READY fixture');process.stdin.once('data', () => process.exit(0));");
+  // 不把模拟服务的 cwd 放在待删除目录，避免 Windows 在失败用例清理时锁目录。
+  const child = spawn(process.execPath, [file, '--desktop-pipe'], { windowsHide: true, stdio: 'pipe' });
+  t.after(async () => {
+    if (child.exitCode === null) {
+      child.kill();
+      await waitForExit(child, 3000).catch(() => {});
+    }
+  });
+  await waitForLine(child, 'READY ');
+  let accepted = false;
+  const requests = [];
+  const control = require('node:net').createServer(socket => {
+    let data = '';
+    socket.on('data', chunk => {
+      data += chunk;
+      if (!data.includes('\n')) return;
+      if (!data.startsWith(key + ' ')) return socket.destroy();
+      requests.push(JSON.parse(data.slice(key.length + 1)));
+      if (accepted) child.stdin.write('shutdown\n');
+      socket.end(JSON.stringify({ ok: accepted, pid: child.pid }));
+    });
+  });
+  await new Promise(resolve => control.listen(0, '127.0.0.1', resolve));
+  t.after(() => control.close());
+  writeFile(path.join(fixture, 'WhaleGirlRemoteConsole', 'launcher-' + id + '.json'),
+    JSON.stringify({ key, port: control.address().port }));
+  const paused = path.join(fixture, 'data', 'PAUSED');
+  const stop = () => runPowerShell(stopAll, ['-AppRoot', fixture], { env, timeout: 16000 });
+  writeDataLock(fixture, child.pid + 100000);
+  assert.notEqual((await stop()).status, 0);
+  assert.equal(requests.length, 0, '锁与进程不一致，不能请求启动器停机');
+  assert.equal(fs.existsSync(paused), false);
+  writeDataLock(fixture, child.pid);
+  const failed = await stop();
+  assert.notEqual(failed.status, 0);
+  assert.equal(failed.stdout.includes(key) || failed.stderr.includes(key), false);
+  assert.equal(child.exitCode, null);
+  assert.equal(fs.existsSync(paused), false);
+  assert.deepEqual(requests, [{ action: 'stop-owned-kernel', payload: { pid: child.pid } }], failed.stdout);
+  accepted = true;
+  writeFile(path.join(fixture, 'data', 'server-port.txt'), '1');
+  const stopped = await stop();
+  assert.equal(stopped.status, 0, stopped.stdout + stopped.stderr);
+  assert.equal(child.exitCode, 0);
+  assert.equal(requests.length, 2);
+  assert.equal(fs.existsSync(paused), true);
+});
+
 test('stop-all 保存本目录服务记忆，且不因无关端口误报', { timeout: 45000 }, async (t) => {
   if (!isWindows) return t.skip('Windows PowerShell');
   const fixture = makeFixture(t);
@@ -386,12 +444,14 @@ test('stop-all 保存本目录服务记忆，且不因无关端口误报', { tim
   await waitForLine(child, 'READY ');
   try {
     const portFile = path.join(fixture, 'data', 'server-port.txt');
+    const paused = path.join(fixture, 'data', 'PAUSED');
     const savedPort = fs.readFileSync(portFile);
     fs.unlinkSync(portFile);
     writeDataLock(fixture, child.pid);
     const managed = await runPowerShell(stopAll, ['-AppRoot', fixture], { timeout: 20000 });
     assert.notEqual(managed.status, 0);
     assert.match(managed.stdout + managed.stderr, /请从启动器停止内核/);
+    assert.equal(fs.existsSync(paused), false, '拒绝停止桌面内核时不能暂停桥接');
     assert.equal(child.exitCode, null);
     fs.writeFileSync(portFile, savedPort);
     writeDataLock(fixture, child.pid + 100000);
@@ -399,6 +459,7 @@ test('stop-all 保存本目录服务记忆，且不因无关端口误报', { tim
     assert.notEqual(rejected.status, 0, rejected.stdout + rejected.stderr);
     assert.match(rejected.stdout + rejected.stderr, /无法确认本目录的数据锁身份/);
     assert.equal(child.exitCode, null, '数据锁身份不符时不应终止或保存');
+    assert.equal(fs.existsSync(paused), false, '身份不符时不能暂停桥接');
     assert.equal(fs.existsSync(path.join(fixture, 'data', 'prepared.txt')), false);
 
     writeDataLock(fixture, child.pid);
@@ -406,6 +467,7 @@ test('stop-all 保存本目录服务记忆，且不因无关端口误报', { tim
     assert.equal(first.status, 0, first.stdout + first.stderr);
     assert.match(first.stdout, /最新记忆已保存并备份/, first.stdout + first.stderr);
     assert.match(first.stdout, /已全部终止/, first.stdout + first.stderr);
+    assert.equal(fs.existsSync(paused), true, '已通过保存检查才允许暂停');
     assert.equal(fs.readFileSync(path.join(fixture, 'data', 'prepared.txt'), 'utf8'), 'fixture-token');
     await waitForExit(child, 3000);
   } finally {
