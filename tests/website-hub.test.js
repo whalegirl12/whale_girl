@@ -84,6 +84,12 @@ async function main() {
     assert.equal(fs.existsSync(path.join(output, 'supporters.json')), false);
     buildSite({ root, output, data: { ...data, supporters: { ...synced.snapshot, syncedAt: previous.syncedAt } } });
     const updatedHome = read('index.html');
+    const updatedLedger = read('support/transparency/index.html');
+    assert.match(updatedLedger, /id="public-supporters"/);
+    assert.match(updatedLedger, /2 位公开支持者/);
+    assert.match(updatedLedger, /<li>公开榜单的匿名显示名<\/li><li>&lt;公开昵称&gt;<\/li>/);
+    assert.match(updatedLedger, /datetime="2026-11-12T20:00:00\.000Z"/);
+    assert.doesNotMatch(updatedLedger, /暂未公布|<table|filter-status/);
     assert.match(updatedHome, /<ol [^>]*从早到晚[^>]*><li>公开榜单的匿名显示名<\/li><li>&lt;公开昵称&gt;<\/li><\/ol>/);
     assert.match(updatedHome, /<li>&lt;公开昵称&gt;<\/li>/);
     assert.match(updatedHome, /datetime="2026-11-12T20:00:00\.000Z">[^<]*04:00<\/time>（北京时间）/);
@@ -154,8 +160,9 @@ async function main() {
     assert.match(read('plugins/text-counter/index.html'), /从本地安装/);
     assert.match(read('support/index.html'), /https:\/\/afdian\.com\/a\/Banan1ce/);
     assert.match(read('support/index.html'), /团队创作打赏/);
-    assert.match(read('support/transparency/index.html'), /<table/);
-    assert.match(read('support/transparency/index.html'), /尚未公布打赏记录/);
+    assert.match(read('support/transparency/index.html'), /名单暂未同步/);
+    assert.match(read('support/transparency/index.html'), /逐笔打赏明细待核对后公布/);
+    assert.doesNotMatch(read('support/transparency/index.html'), /<table|filter-status/);
     assert.doesNotMatch(read('support/transparency/index.html'), /累计打赏[^<]*0/);
     const team = read('team/index.html');
     assert.ok(home.includes('class="repo-star" href="https://github.com/whalegirl12/whale_girl"'));
@@ -207,11 +214,15 @@ async function main() {
     buildSite({ root, output, data: { ...data, plugins: [{ ...scriptPlugin, MinAppVersion: '4.3.0' }] } });
     assert.match(read('plugins/index.html'), /data-kind="plugin"/);
     assert.doesNotMatch(read('plugins/script-tool/index.html'), /功能尚未正式发布/);
-    buildSite({ root, output, data, tips: { updatedAt: '2026-11-13', entries: [
+    buildSite({ root, output, data: { ...data, supporters: synced.snapshot }, tips: { updatedAt: '2026-11-13', entries: [
       { id: 'tip-example-a', date: '2026-11-12', amountMinor: 10, currency: 'CNY', consent: false },
       { id: 'tip-example-b', date: '2026-10-12', amountMinor: 20, currency: 'CNY', consent: true, name: '<示意昵称>', message: '<script>不可执行</script>' },
     ] } });
     const populatedTips = read('support/transparency/index.html');
+    assert.match(populatedTips, /id="public-supporters"/);
+    assert.match(populatedTips, /<table class="tips-table">/);
+    assert.match(populatedTips, /<strong>2 笔<\/strong>/);
+    assert.doesNotMatch(populatedTips, /逐笔打赏明细待核对后公布/);
     assert.match(populatedTips, /¥0\.30/, '按整数分汇总，不产生浮点尾数');
     assert.match(populatedTips, /匿名支持者/);
     assert.match(populatedTips, /data-month="10"/);

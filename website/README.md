@@ -28,7 +28,7 @@
 - `scripts/build-website.js` 生成 `downloads/`、每版详情、`plugins/`、每插件详情、`support/`、`support/transparency/` 与 `team/`，同时生成 sitemap 和 robots。首页版本区沿用 `scripts/render-website-releases.js`。
 - 下载历史只包含真实 Release，草稿不可见，预览版明确标注。旧版页面不能链接 `releases/latest`；只展示该版实际存在的资产、大小与 GitHub 提供的 SHA-256（如有）。插件 ZIP 固定到目录快照 commit。
 - API 3 与 API 4 的能力说明分开。JavaScript API 4 必须使用独立目录、最低客户端不低于 4.1.2、声明 `system.full`；详情页明确完整系统权限、非沙箱、默认实验总闸关闭和逐插件授权。所需客户端尚未发布时显示开发测试提示，不把 main 上的实现冒充正式发行。
-- GitHub Pages 使用 `.github/workflows/pages.yml` 自动生成与部署。每小时第 13、43 分钟刷新，正式发行和手动触发仍可用。致谢名单取自爱发电公开榜单，只发布昵称与同步时间。请求失败时沿用官网上次成功发布的快照；无快照时显示公开榜单入口。打赏公示继续使用经人工核对的记录。
+- GitHub Pages 使用 `.github/workflows/pages.yml` 自动生成与部署。每小时第 13、43 分钟刷新，正式发行和手动触发仍可用。首页和打赏公示页共用爱发电公开榜单的昵称和同步时间，请求失败时沿用上次成功发布的快照。打赏公示页有经人工核对的逐笔记录时才显示金额、统计和筛选表格。
 - Pages 上传与部署使用包含 run ID 和 attempt 的同一产物名；`scripts/wait-pages-artifact.js` 在上传后最多查询 12 次，确认元数据可见且没有重名后才部署，避免重跑污染。查询失败、过期、重名或等待超时均终止，不删除其他运行的产物。
 
 ### 本地预览

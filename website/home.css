@@ -240,49 +240,6 @@ section.highlights .highlights-list .story-caption {
   .intro-detail { font-size: 13px; }
 }
 
-.supporters { margin-block: 16px 44px; }
-.supporters-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.supporters-heading h2 { font-size: clamp(24px, 3vw, 37px); margin: 0 0 12px; }
-.supporters p { color: var(--muted); margin: 0; font-size: 15px; }
-.supporters ol {
-  list-style: none;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  padding: 10px 24px;
-  margin: 24px 0 14px;
-  column-gap: 22px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 22px;
-}
-.supporters li {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  padding: 15px 0;
-  font-size: 15px;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-.supporters li::before { content: "♥"; color: var(--accent); font-size: 13px; }
-.supporters li:nth-child(n+5) { border-top: 1px solid var(--line); }
-.supporters .supporters-note { font-size: 13px; }
-@media (max-width: 950px) {
-  .supporters ol { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px 16px; gap: 0 12px; }
-  .supporters li { font-size: 13px; gap: 6px; }
-  .supporters li:nth-child(n+3) { border-top: 1px solid var(--line); }
-}
-@media (max-width: 370px) {
-  .supporters ol { grid-template-columns: 1fr; }
-  .supporters li + li { border-top: 1px solid var(--line); }
-}
-
 .android-entry {
   display: inline-flex; align-items: center; gap: 8px; margin-top: 6px;
   min-height: 44px; font-size: 15px; font-weight: 600; color: var(--text);

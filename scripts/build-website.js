@@ -488,18 +488,34 @@ function supportPage(support) {
     + `<section class="page-section faq-layout"><div><p class="eyebrow">BEFORE YOU SUPPORT</p><h2>关于这份支持</h2><p>量力而行，心意就很好。</p></div><div class="prose">${support.faq.map(item => `<details><summary>${e(item.question)}<span aria-hidden="true">＋</span></summary><p>${e(item.answer)}</p></details>`).join('')}</div></section>`;
 }
 
-function tipsPage(tips, support) {
+function tipsPage(tips, support, supporters) {
+  const publicCount = supporters?.names.length
+    ? `<p>${supporters.names.length} 位公开支持者</p>`
+    : '';
+  const header = '<a class="back-link" href="../">← 支持我们</a>'
+    + intro('TRANSPARENCY / EVERY KINDNESS', '打赏公示', '感谢每一位支持鲸鲸的朋友。')
+    + '<section class="supporters" id="public-supporters" aria-labelledby="public-supporters-title">'
+    + '<div class="supporters-heading"><div><h2 id="public-supporters-title">爱发电公开支持者</h2>'
+    + publicCount + '</div>'
+    + link('https://ifdian.net/a/Banan1ce?tab=sponsor', '爱发电公开榜单', 'text-link')
+    + '</div>' + supporterList(supporters) + '</section>';
+
+  if (!tips.entries.length) {
+    return header + '<p class="empty-state">逐笔打赏明细待核对后公布。</p>';
+  }
+
   const rows = [...tips.entries].sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
   const years = [...new Set(rows.map(item => item.date.slice(0, 4)))];
   const months = Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, '0'), `${i + 1} 月`]);
   const total = rows.reduce((sum, item) => sum + item.amountMinor, 0);
   const money = value => new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' }).format(value / 100);
-  return '<a class="back-link" href="../">← 支持我们</a>'
-    + intro('TRANSPARENCY / EVERY KINDNESS', '每一份鼓励，都被记得。', '打赏公示 · 以下为团队核对后公布的支持记录，不代表渠道实时余额。')
-    + `<div class="stats-grid"><div><span>已公示金额</span><strong>${rows.length ? money(total) : '暂未公布'}</strong></div><div><span>已公示记录</span><strong>${rows.length ? `${rows.length} 笔` : '暂未公布'}</strong></div><div><span>最近更新</span><strong>${tips.updatedAt || '尚未公布'}</strong></div></div>`
+  const publishedRows = rows.map(item => `<tr data-filter-item data-year="${item.date.slice(0, 4)}" data-month="${item.date.slice(5, 7)}" data-channel="${e(item.channel)}" data-search="${e((item.name || '匿名支持者') + ' ' + (item.message || ''))}" data-amount="${item.amountMinor}"><td><time datetime="${item.date}">${item.date}</time></td><td>${e(item.name || '匿名支持者')}</td><td>${e(support.channels.find(channel => channel.id === item.channel).name)}</td><td class="number-cell">${money(item.amountMinor)}</td><td>${e(item.message || '—')}</td></tr>`).join('');
+  return header
+    + '<h2 class="section-title">已核对的打赏明细</h2>'
+    + `<div class="stats-grid"><div><span>已公示金额</span><strong>${money(total)}</strong></div><div><span>已公示记录</span><strong>${rows.length} 笔</strong></div><div><span>明细更新日期</span><strong>${e(tips.updatedAt)}</strong></div></div>`
     + searchFilters('查找支持者', '公开昵称或留言', selectFilter('年份', 'year', years.map(year => [year, year])) + selectFilter('月份', 'month', months) + selectFilter('渠道', 'channel', support.channels.map(channel => [channel.id, channel.name])))
-    + (rows.length ? `<p>当前筛选合计：<strong id="filtered-amount">${money(total)}</strong></p>` : '')
-    + `<div class="table-scroll" role="region" aria-label="打赏记录表，可横向滚动" tabindex="0"><table class="tips-table"><caption>团队创作打赏记录（人民币）</caption><thead><tr><th scope="col">日期</th><th scope="col">支持者</th><th scope="col">渠道</th><th scope="col" class="number-cell">打赏金额</th><th scope="col">留言</th></tr></thead><tbody>${rows.length ? rows.map(item => `<tr data-filter-item data-year="${item.date.slice(0, 4)}" data-month="${item.date.slice(5, 7)}" data-channel="${e(item.channel)}" data-search="${e((item.name || '匿名支持者') + ' ' + (item.message || ''))}" data-amount="${item.amountMinor}"><td><time datetime="${item.date}">${item.date}</time></td><td>${e(item.name || '匿名支持者')}</td><td>${e(support.channels.find(channel => channel.id === item.channel).name)}</td><td class="number-cell">${money(item.amountMinor)}</td><td>${e(item.message || '—')}</td></tr>`).join('') : '<tr><td colspan="5" class="empty-state">尚未公布打赏记录。团队核对并更新后，会在这里展示。</td></tr>'}</tbody></table></div><p id="filter-empty" class="empty-state" hidden>没有找到符合条件的打赏记录。</p><section class="ledger-footer"><div><h2>公开、克制，也尊重隐私。</h2><p>昵称和留言仅经同意后公开。不公开支付账号、完整订单号或原始凭证；需要更正或匿名时，请联系团队。</p></div><div><p>金额按各渠道记录的打赏金额展示，未扣除手续费。这是团队创作打赏，不是限定用途的项目收支账本。</p>${link(support.contactUrl, '联系团队')}</div></section>`;
+    + `<p>当前筛选合计 <strong id="filtered-amount">${money(total)}</strong></p>`
+    + `<div class="table-scroll" role="region" aria-label="打赏记录表，可横向滚动" tabindex="0"><table class="tips-table"><caption>团队创作打赏记录（人民币）</caption><thead><tr><th scope="col">日期</th><th scope="col">支持者</th><th scope="col">渠道</th><th scope="col" class="number-cell">打赏金额</th><th scope="col">留言</th></tr></thead><tbody>${publishedRows}</tbody></table></div><p id="filter-empty" class="empty-state" hidden>没有找到符合条件的打赏记录。</p><section class="ledger-footer"><div><h2>公示与隐私</h2><p>逐笔记录中的昵称和留言仅经同意后公开。需要更正或匿名时，请联系团队。</p></div><div><p>公示金额按各渠道的打赏记录统计，未扣除手续费。</p>${link(support.contactUrl, '联系团队')}</div></section>`;
 }
 
 function teamPage(team) {
@@ -581,7 +597,7 @@ function buildSite({ root = path.resolve(__dirname, '..'), output, data, tips: s
   write('plugins/', '插件市场', '浏览鲸鲸社区插件，了解来源、权限与兼容范围。', pluginsPage(plugins, data), 'plugins/');
   for (const item of plugins) write(`plugins/${item.Id}/`, item.Name, item.Description, pluginDetail(item, data), 'plugins/');
   write('support/', '支持团队创作', support.lead, supportPage(support), 'support/');
-  write('support/transparency/', '打赏公示', '查看鲸鲸团队已核对发布的各渠道打赏记录。', tipsPage(tips, support), 'support/');
+  write('support/transparency/', '打赏公示', '查看鲸鲸的爱发电公开支持者与已核对的打赏记录。', tipsPage(tips, support, supporters), 'support/');
   write('team/', '团队成员与致谢', '认识鲸鲸背后的三位开发者与贡献者。', teamPage(team), 'team/');
   const routes = ['', 'downloads/', 'guide/', 'plugins/', 'support/', 'support/transparency/', 'team/', ...releases.map(item => `downloads/${releaseSlug(item.tag_name)}/`), ...plugins.map(item => `plugins/${item.Id}/`)];
   fs.writeFileSync(path.join(target, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${routes.map(route => `<url><loc>${e(ORIGIN + route)}</loc></url>`).join('')}</urlset>\n`);
