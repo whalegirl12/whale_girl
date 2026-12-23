@@ -78,13 +78,19 @@ function Find-Targets {
 
 # 复用 PhoneControl 的本机鉴权和安装目录标识，不将凭据传给子进程或写进日志。
 function Request-DesktopStop([int]$KernelPid) {
+  # 启动器按实际启动目录注册；长路径与 8.3 路径可能指向同一目录，但标识不同。
+  $files = @()
   $sha = [Security.Cryptography.SHA256]::Create()
   try {
-    $bytes = [Text.Encoding]::UTF8.GetBytes($rootFull.ToUpperInvariant())
-    $id = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
+    foreach ($candidate in $rootMatches) {
+      $bytes = [Text.Encoding]::UTF8.GetBytes($candidate.ToUpperInvariant())
+      $id = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '')
+      $path = Join-Path $env:LOCALAPPDATA "WhaleGirlRemoteConsole\launcher-$id.json"
+      if (Test-Path -LiteralPath $path -PathType Leaf) { $files += $path }
+    }
   } finally { $sha.Dispose() }
-  $file = Join-Path $env:LOCALAPPDATA "WhaleGirlRemoteConsole\launcher-$id.json"
-  $target = Get-Content -LiteralPath $file -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+  if ($files.Count -ne 1) { return $false }
+  $target = Get-Content -LiteralPath $files[0] -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
   if ($target.key -isnot [string] -or $target.key -cnotmatch '^[A-F0-9]{64}$' -or $target.port -lt 1 -or $target.port -gt 65535) { return $false }
   $client = New-Object Net.Sockets.TcpClient
   try {

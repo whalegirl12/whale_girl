@@ -375,7 +375,9 @@ test('stop-all 桌面管道只接受原启动器的保存停止确认，不强�
   const stopAll = copyScript('stop-all.ps1', fixture);
   const crypto = require('node:crypto');
   const key = crypto.randomBytes(32).toString('hex').toUpperCase();
-  const id = crypto.createHash('sha256').update(fixture.toUpperCase()).digest('hex').toUpperCase();
+  // 启动器可能从短路径启动，而 PowerShell 的 GetFullPath 会展开它。
+  const alias = shortPathFor(fixture);
+  const id = crypto.createHash('sha256').update(alias.toUpperCase()).digest('hex').toUpperCase();
   const env = { ...process.env, LOCALAPPDATA: fixture };
   const file = path.join(fixture, 'server.js');
   writeFile(file, "console.log('READY fixture');process.stdin.once('data', () => process.exit(0));");
@@ -406,7 +408,7 @@ test('stop-all 桌面管道只接受原启动器的保存停止确认，不强�
   writeFile(path.join(fixture, 'WhaleGirlRemoteConsole', 'launcher-' + id + '.json'),
     JSON.stringify({ key, port: control.address().port }));
   const paused = path.join(fixture, 'data', 'PAUSED');
-  const stop = () => runPowerShell(stopAll, ['-AppRoot', fixture], { env, timeout: 16000 });
+  const stop = () => runPowerShell(stopAll, ['-AppRoot', alias], { env, timeout: 16000 });
   writeDataLock(fixture, child.pid + 100000);
   assert.notEqual((await stop()).status, 0);
   assert.equal(requests.length, 0, '锁与进程不一致，不能请求启动器停机');
@@ -418,6 +420,15 @@ test('stop-all 桌面管道只接受原启动器的保存停止确认，不强�
   assert.equal(child.exitCode, null);
   assert.equal(fs.existsSync(paused), false);
   assert.deepEqual(requests, [{ action: 'stop-owned-kernel', payload: { pid: child.pid } }], failed.stdout);
+  const fullId = crypto.createHash('sha256').update(fs.realpathSync.native(fixture).toUpperCase()).digest('hex').toUpperCase();
+  if (fullId !== id) {
+    const other = path.join(fixture, 'WhaleGirlRemoteConsole', 'launcher-' + fullId + '.json');
+    writeFile(other, JSON.stringify({ key, port: control.address().port }));
+    assert.notEqual((await stop()).status, 0);
+    assert.equal(requests.length, 1, '启动器身份不唯一，不向任意一个发出停止请求');
+    assert.equal(fs.existsSync(paused), false);
+    fs.unlinkSync(other);
+  }
   accepted = true;
   writeFile(path.join(fixture, 'data', 'server-port.txt'), '1');
   const stopped = await stop();
