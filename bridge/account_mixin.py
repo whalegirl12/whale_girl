@@ -719,8 +719,10 @@ class AccountMixin:
             return True
         try:
             members = self.db.get_group_members(chat_username) or []
-            ids = {str(m.get('wxid') or m.get('username')) for m in members}
-            return self.self_wxid in ids
+            ids = {str(m.get('wxid') or m.get('username') or '').strip() for m in members}
+            ids.discard('')
+            # 微信刚启动时群成员表可能尚未加载，空结果和读取失败一样不能证明被踢。
+            return not ids or not self.self_wxid or self.self_wxid in ids
         except Exception:
             return True
 

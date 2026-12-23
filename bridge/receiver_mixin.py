@@ -940,11 +940,12 @@ class ReceiverMixin:
                 G.log('收到拍一拍：', G.safe_name(_pat_source or nickname),
                       '→', G.safe_name(pat_event.get('target') or ''))
             _names = self.self_mention_names(username) if is_group else []
+            mention_text = quote[2] if quote is not None else content
             _mention = G.mention.analyze(
-                content, _names, self.display_name(username) if is_group else '')
+                mention_text, _names, self.display_name(username) if is_group else '')
             addressed = bool(_mention['addressed']) or at_me_pat
             _structured = None
-            if is_group and '@' in content:
+            if is_group and '@' in mention_text:
                 # 优先用 source 里的 atuserlist（wxid），昵称改名也不会漏；
                 # 读不到再退回显示名匹配。
                 _structured = G.mention_meta.self_mentioned(
@@ -952,7 +953,7 @@ class ReceiverMixin:
                 if _structured is not None:
                     addressed = bool(_structured)
             _bare_mention = _mention['bare_any'] if _structured else _mention['bare_self']
-            if username.endswith('@chatroom') and addressed and _bare_mention:
+            if username.endswith('@chatroom') and addressed and _bare_mention and quote is None:
                 try:
                     for m in self.db.get_messages(username, limit=12):
                         if m.get('type') != '文本':
@@ -996,7 +997,9 @@ class ReceiverMixin:
                     G.log('引用图片读取：%s' % ('已识别' if description else '未取到或未识别'))
                 content = quote_content_text(quote, description)
             payload = {'chat_id': username, 'chat_type': 'group' if is_group else 'private', 'user_id': sender or 'unknown', 'senderId': sender or 'unknown', 'sender_id': sender or 'unknown', 'senderName': nickname, 'nickname': nickname, 'text': content, 'msg_id': '%s:%s:%s' % (username, msg.get('shard') or '', msg.get('local_id')), 'at_me': addressed, 'mentioned_names': _mentioned_names, 'self_names': _payload_names, 'chat_title': self.display_name(username) if is_group else ''}
-            if _quote_parsed:
+            if quote is not None:
+                if is_group:
+                    payload['quote_reply_text'] = quote[2]
                 quoted_sender = quote[4]
                 payload['reply_to_user_id'] = quoted_sender
                 payload['reply_to_bot'] = bool(quoted_sender and quoted_sender in _ids)

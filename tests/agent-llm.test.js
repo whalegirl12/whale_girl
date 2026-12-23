@@ -57,47 +57,50 @@ test('models and endpoints are explicitly allowlisted; official Pro does not req
   }
 });
 
-test('OpenCode Go only permits Pro on the exact preset endpoint and uses its existing request headers', async () => {
-  const baseUrl = 'https://opencode.ai/inference/go/openai/v1';
-  const endpoint = baseUrl + '/chat/completions';
-  const client = clientFor('deepseek-v4-pro', 'opencode');
-  assert.equal(client.baseUrl, baseUrl);
-  assert.equal(client.supportsAgentTools(), true);
-  assert.equal(client.supportsWebSearch(), false);
-  assert.equal(client.supportsNativeProtocol(), false);
-  client.baseUrl = endpoint;
-  assert.equal(client.supportsAgentTools(), true);
-  const requests = [];
-  const toolCall = { id: 'go-call', type: 'function', function: { name: 'lookup', arguments: '{}' } };
-  client._post = async (url, { body, headers }) => {
-    assert.equal(url.href, endpoint);
-    assert.equal(headers['x-opencode-session'], client.sessionId);
-    assert.match(headers['User-Agent'], /^whale-girl\//);
-    requests.push(JSON.parse(body));
-    const choice = requests.length === 1
-      ? { finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [toolCall], reasoning_content: 'go reasoning' } }
-      : { finish_reason: 'stop', message: { role: 'assistant', content: 'go final' } };
-    return { res: Object.assign(Readable.from([Buffer.from(JSON.stringify({ choices: [choice] }))]), { statusCode: 200 }) };
-  };
-  assert.equal(await runAgentLoop({ llm: client, turns, tools: [tool] }), 'go final');
-  assert.equal(requests.length, 2);
-  assert.equal(requests[0].safety_check, undefined);
-  assert.equal(requests[1].messages.at(-2).reasoning_content, 'go reasoning');
-  assert.equal(requests[1].messages.at(-1).tool_call_id, toolCall.id);
+for (const goModel of ['deepseek-v4-pro', 'deepseek-v4.1-flash']) {
+  test('OpenCode Go native tool round trip on the exact preset endpoint: ' + goModel, async () => {
+    const baseUrl = 'https://opencode.ai/inference/go/openai/v1';
+    const endpoint = baseUrl + '/chat/completions';
+    const client = clientFor(goModel, 'opencode');
+    assert.equal(client.baseUrl, baseUrl);
+    assert.equal(client.supportsAgentTools(), true);
+    assert.equal(client.supportsWebSearch(), false);
+    assert.equal(client.supportsNativeProtocol(), false);
+    client.baseUrl = endpoint;
+    assert.equal(client.supportsAgentTools(), true);
+    const requests = [];
+    const toolCall = { id: 'go-call', type: 'function', function: { name: 'lookup', arguments: '{}' } };
+    client._post = async (url, { body, headers }) => {
+      assert.equal(url.href, endpoint);
+      assert.equal(headers['x-opencode-session'], client.sessionId);
+      assert.match(headers['User-Agent'], /^whale-girl\//);
+      requests.push(JSON.parse(body));
+      const choice = requests.length === 1
+        ? { finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [toolCall], reasoning_content: 'go reasoning' } }
+        : { finish_reason: 'stop', message: { role: 'assistant', content: 'go final' } };
+      return { res: Object.assign(Readable.from([Buffer.from(JSON.stringify({ choices: [choice] }))]), { statusCode: 200 }) };
+    };
+    assert.equal(await runAgentLoop({ llm: client, turns, tools: [tool] }), 'go final');
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].model, goModel);
+    assert.equal(requests[0].safety_check, undefined);
+    assert.equal(requests[1].messages.at(-2).reasoning_content, 'go reasoning');
+    assert.equal(requests[1].messages.at(-1).tool_call_id, toolCall.id);
 
-  for (const patch of [
-    { model: 'deepseek-v4.1-flash' }, { model: 'deepseek-v4-pro-preview' },
-    { provider: 'custom' }, { provider: 'deepseek' }, { mock: true }, { apiKey: '' },
-    { baseUrl: 'https://opencode.ai/zen/go/v1' }, { baseUrl: 'https://opencode.ai/inference/openai/v1' },
-    { baseUrl: baseUrl.replace('https://', 'http://') },
-    { baseUrl: baseUrl.replace('opencode.ai', 'opencode.ai.example') },
-    { baseUrl: `${endpoint}?stream=1` }, { baseUrl: `${endpoint}#other` },
-  ]) {
-    const denied = Object.assign(clientFor('deepseek-v4-pro', 'opencode'), patch);
-    assert.equal(denied.supportsAgentTools(), false, `unexpected Go support: ${JSON.stringify(patch)}`);
-    await assert.rejects(denied.completeAgent({ turns }), { code: 'agent_unsupported' });
-  }
-});
+    for (const patch of [
+      { model: 'deepseek-v4.1-flash-preview' }, { model: 'deepseek-v4-pro-preview' },
+      { provider: 'custom' }, { provider: 'deepseek' }, { mock: true }, { apiKey: '' },
+      { baseUrl: 'https://opencode.ai/zen/go/v1' }, { baseUrl: 'https://opencode.ai/inference/openai/v1' },
+      { baseUrl: baseUrl.replace('https://', 'http://') },
+      { baseUrl: baseUrl.replace('opencode.ai', 'opencode.ai.example') },
+      { baseUrl: `${endpoint}?stream=1` }, { baseUrl: `${endpoint}#other` },
+    ]) {
+      const denied = Object.assign(clientFor(goModel, 'opencode'), patch);
+      assert.equal(denied.supportsAgentTools(), false, `unexpected Go support: ${JSON.stringify(patch)}`);
+      await assert.rejects(denied.completeAgent({ turns }), { code: 'agent_unsupported' });
+    }
+  });
+}
 
 test('official Pro continues native calls with exact same-turn reasoning, disables more tools, and attributes every usage', async () => {
   const client = clientFor();

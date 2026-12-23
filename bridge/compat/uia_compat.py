@@ -573,23 +573,12 @@ def apply(verbose: bool = True) -> bool:
         微信里**没命名**的群，会话列表显示的是成员名（「成员甲、成员乙『示例群』」），
         跟数据库里的群名（空）和群 id 都对不上，所以按「成员名集合」比一次（score 1）。
         """
-        if not nm:
-            return None
-        for al in aliases:
-            if al and nm == al:
-                return 0
-        ntok = _name_tokens(nm)
-        if len(ntok) >= 2:
-            for al in aliases:
-                atok = _name_tokens(al)
-                if atok and all(t in atok for t in ntok):
-                    return 1
-        for al in aliases:
-            if not al:
-                continue
-            if nm.startswith(al) or al.startswith(nm) or al in nm or nm in al:
-                return 2
-        return None
+        # 与发送前的身份校验共用规则，不能因为列表里恰好只有一个近似名字就点开。
+        try:
+            from send_state import chat_identity_fact
+        except ImportError:
+            from bridge.send_state import chat_identity_fact
+        return chat_identity_fact(nm, aliases)['level']
 
     # ④ 页面归位：从通讯录 / 收藏 / 发现 / 朋友圈 / 搜索 / 设置回到聊天页 ------
     def _chat_page_visible(self):
@@ -696,13 +685,9 @@ def apply(verbose: bool = True) -> bool:
             scored.append((sc, abs(len(nm) - len(target)), nm, ctrl))
         scored.sort(key=lambda x: (x[0], x[1]))
         best = scored[0] if scored else None
-        if best is not None and best[0] >= 1:
-            # 宽松匹配只允许唯一一名候选，否则宁可放弃（避免点错人）
-            same = [x for x in scored if x[0] == best[0] and x[2] != best[2]]
-            if same:
-                log.warning("uia_compat: 会话列表里有多个像 %s 的行（%s），不猜，回退搜索框",
-                            _log_name(target), " / ".join(_log_name(x[2]) for x in scored[:4]))
-                best = None
+        if len(scored) > 1 and scored[1][0] == best[0]:
+            log.warning("uia_compat: 会话列表中有多个同等匹配的目标，无法确认，不切换")
+            return False
         if best is not None:
             rank, _dl, nm, ctrl = best
             log.info("uia_compat: 在会话列表里点开 %s（匹配级 %d）", _log_name(nm), rank)
@@ -716,13 +701,18 @@ def apply(verbose: bool = True) -> bool:
                 cur = self.current_chat()
             except Exception:                    # noqa: BLE001
                 cur = None
-            if cur and (cur == nm or _row_score(cur, [nm]) == 0):
+            if cur and _row_score(cur, aliases) is not None:
                 log.info("uia_compat: 会话已打开（current_chat=%s）", _log_name(cur))
                 return True
             log.warning("uia_compat: 点了 %s 但 current_chat=%s，回退搜索框", _log_name(nm), _log_name(cur))
         else:
             log.info("uia_compat: 会话列表里没有 %s，回退搜索框", _log_name(target))
-        return _fallback_open(self, target, index, section, retries)
+        if not _fallback_open(self, target, index, section, retries):
+            return False
+        try:
+            return _row_score(self.current_chat(), aliases) is not None
+        except Exception:
+            return False
 
     cls.open_chat = open_chat
 

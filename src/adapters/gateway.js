@@ -62,6 +62,8 @@ function normalizeInbound(payload, platform) {
     senderName: String(firstDefined(body, ['nickname', 'sender_name', 'senderName', 'user_name', 'userName', 'name', 'display_name', 'from_name']) ?? '群友'),
     text: typeof text === 'string' ? text : JSON.stringify(text),
     atMe,
+    ...(platform === 'wechat' && isGroup && typeof body.quote_reply_text === 'string'
+      ? { quoteReplyText: body.quote_reply_text.slice(0, 2000) } : {}),
     replyToBot,
     replyToName: String(replyToName || ''),
     replyToUserId: String(replyToUserId || ''),

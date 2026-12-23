@@ -862,8 +862,8 @@ class SenderMixin:
             G.log('跳过已失效的会话：', G.safe_name(chat_display_name))
             return False
         if chat_username and (not self.group_is_alive(chat_username)):
-            self.dead_chats.add(chat_username)
-            G.log('群里已经没有我了（被移出？），以后跳过：', G.safe_name(chat_display_name))
+            # 只有明确的移出通知才长期停发；成员表快照可能不全，下次发送重新核对。
+            G.log('群成员表里没有当前账号，跳过本次发送：', G.safe_name(chat_display_name))
             return False
         if chat_username and self.is_self_chat(chat_username):
             # 微信里没有「和自己聊天」，只能发文件传输助手；否则会拿 wxid 去搜会话。
