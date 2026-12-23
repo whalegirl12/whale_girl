@@ -54,6 +54,52 @@ const groupMsg = (text, chatId) => ({
   msgId: 'g-' + (seq += 1),
 });
 
+test('群内插话只查当前群的分钟限额，读不存在的会话不落盘', async (t) => {
+  const { bot, config, cleanup } = makeBot();
+  t.after(cleanup);
+  config.group.maxRepliesPerMinute = 1;
+  const group = groupMsg('大家早上好', 'first');
+  const key = bot.sessionKey(group);
+  const reads = [];
+  const readMessages = bot.store.messages.bind(bot.store);
+  bot.store.messages = (id, limit) => {
+    if (limit === 200) reads.push(id);
+    return readMessages(id, limit);
+  };
+  bot.store.appendMessage(key, { role: 'assistant', text: '早', ts: Date.now() - 500 });
+  assert.equal((await bot.decide(group)).reason, 'minute_cap');
+  assert.ok(reads.includes(key));
+  assert.ok(!reads.includes(undefined));
+  assert.equal(bot.store.chatStore.chats.has(''), false);
+  const size = bot.store.chatStore.chats.size;
+  assert.deepEqual(bot.store.messages(undefined), []);
+  assert.deepEqual(bot.store.messages('wechat:g:unseen'), []);
+  assert.equal(bot.store.chatStore.chats.size, size);
+  assert.notEqual((await bot.decide(groupMsg('大家晚上好', 'other'))).reason, 'minute_cap');
+});
+
+test('群引用保留上下文，只按本次回复判断点名和提及', async (t) => {
+  const { normalizeInbound } = require('../src/adapters/gateway');
+  const { bot, config, cleanup } = makeBot();
+  t.after(cleanup);
+  config.persona.name = '鲸鲸';
+  config.group.freeChatChance = 0;
+  const envelope = (reply) => normalizeInbound({
+    chat_type: 'group', chat_id: 'fixture', sender_id: 'peer', self_names: ['鲸鲸'],
+    text: '（引用甲「@鲸鲸 @小林 开麦」）' + reply, quote_reply_text: reply,
+  }, 'wechat');
+  const passive = bot.prepareIncoming(envelope('哈哈哈'));
+  assert.equal(passive.atMe, false);
+  assert.deepEqual(passive.mentionedNames, []);
+  assert.match(passive.clean.text, /引用甲/);
+  assert.equal((await bot.decide(envelope('哈哈哈'))).action, 'ignore');
+  const other = bot.prepareIncoming(envelope('@小红 你看'));
+  assert.equal(other.atMe, false);
+  assert.deepEqual(other.mentionedNames, ['小红']);
+  assert.equal(bot.prepareIncoming(envelope('@鲸鲸 你看')).atMe, true);
+  assert.equal(bot.prepareIncoming({ ...envelope('哈哈哈'), replyToBot: true }).msg.addressedToBot, true);
+});
+
 test('全局每分钟 30 条：第 31 条被 global_minute_cap 拦住', async () => {
   const { bot, cleanup } = makeBot();
   try {

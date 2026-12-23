@@ -395,7 +395,8 @@ class Store {
   }
 
   messages(key, limit = 24) {
-    const chat = this.chatStore.ensureChat(key);
+    const chat = this.chatStore.chats.get(String(key || '').slice(0, 240));
+    if (!chat) return [];
     return chat.messages.slice(-Math.max(0, Number(limit) || 0));
   }
 

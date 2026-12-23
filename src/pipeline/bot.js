@@ -557,6 +557,8 @@ class Bot {
       senderId: String(msg.senderId ?? 'anonymous').slice(0, 100),
       senderName: String(msg.senderName ?? '群友').slice(0, 60),
       text: String(msg.text ?? '').slice(0, 2000),
+      ...(msg.platform === 'wechat' && msg.chatType === 'group' && typeof msg.quoteReplyText === 'string'
+        ? { quoteReplyText: msg.quoteReplyText.slice(0, 2000) } : {}),
       // 拍一拍不是消息：桥接把「谁拍了我」解析成这个标记，正文可能为空；被拍也算「点到她」。
       pat,
       atMe: at || pat,
@@ -885,7 +887,10 @@ class Bot {
     const isAdminSpell = Boolean(spell && rawText.trim() === spell);
     if (isAdminSpell) msg.text = '（已隐藏：管理员魔咒）';
     const selfNames = addressing.herNames(this, msg);
-    const clean = persona.cleanIncomingForPersona(isAdminSpell ? msg.text : rawText, this.config, selfNames);
+    // 保留引用给上下文，点名、插话、语音请求只看本轮新写的内容。
+    const addressingText = isAdminSpell ? msg.text : (msg.quoteReplyText ?? rawText);
+    const current = persona.cleanIncomingForPersona(addressingText, this.config, selfNames);
+    const clean = msg.quoteReplyText == null ? current : { ...current, text: rawText, replyText: current.text };
     msg.cleanText = isAdminSpell ? msg.text : clean.text;
     let atMe = msg.atMe || clean.atMe;
     const isGroup = msg.chatType === 'group';
@@ -894,11 +899,11 @@ class Bot {
     const mentionedNames = isGroup
       ? addressing.filterSelfMentions([
         ...(Array.isArray(msg.mentionedNames) ? msg.mentionedNames : []),
-        ...extractMentionNames(isAdminSpell ? msg.text : rawText, persona.aliasList(this.config, selfNames)),
+        ...extractMentionNames(addressingText, persona.aliasList(this.config, selfNames)),
       ], selfNames).slice(0, 4)
       : addressing.filterSelfMentions(msg.mentionedNames, selfNames).slice(0, 4);
     msg.mentionedNames = mentionedNames;
-    const voiceRequested = msg.platform === 'wechat' && voiceReply.enabled(this.config, isGroup) && voiceReply.requested(clean.text);
+    const voiceRequested = msg.platform === 'wechat' && voiceReply.enabled(this.config, isGroup) && voiceReply.requested(current.text);
     if (voiceRequested && !mentionedNames.length) {
       atMe = true;
       msg.atMe = true;                 // 插件和 trace 也读 msg.atMe，不能只改局部变量
@@ -1129,10 +1134,11 @@ class Bot {
     // 显式 @/回复她、主人说话、正叫她的名字、明确骂她时不能被 60 秒前的
     // 旧 @ 记录一票否决，否则主人刚 @ 过同事下一句就被无视。
     const _earlyNames = addressing.herNames(this, msg);
+    const triggerClean = clean.replyText == null ? clean : { ...clean, text: clean.replyText };
     const _earlyForHer = addressing.isAddressed(atMe, msg)
       || isMaster
-      || addressing.namedHerIn(clean.text || '', _earlyNames)
-      || INSULT_RE.test(clean.text || '');
+      || addressing.namedHerIn(triggerClean.text || '', _earlyNames)
+      || INSULT_RE.test(triggerClean.text || '');
     if (isGroup && msg.directedElsewhere && !_earlyForHer) {
       return { action: 'ignore', key, msg, reason: 'addressed_to_other' };
     }
@@ -1142,7 +1148,7 @@ class Bot {
     // 必须排在静音/禁言闸门之前（被赶走也得有交代）；实现见 pipeline/stages/canned.js。
     const dismiss = dismissReply(this, {
       msg,
-      text: clean.text,
+      text: triggerClean.text,
       isGroup,
       isMaster,
       atMe,
@@ -1168,7 +1174,7 @@ class Bot {
     const staged = replyDecision.draftReplyState(state);
     turn.before = staged.before;
     turn.draft = state = staged.draft;
-    let triggerResult = this.computeTrigger({ msg, atMe, clean, isGroup, state, nowMs, isMaster, muted });
+    let triggerResult = this.computeTrigger({ key, msg, atMe, clean: triggerClean, isGroup, state, nowMs, isMaster, muted });
     // 门禁在触发判定之后问一次：skip 压制，wake 覆盖「本来不回复」的判定。
     const gate = await this.preReplyAction(msg, { signal: turn.signal, localWechat });
     if (gate === 'skip') return { action: 'ignore', reason: 'plugin_skip', key, msg, atMe };

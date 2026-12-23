@@ -546,7 +546,7 @@ class DeepSeekClient {
   supportsAgentTools() {
     // “OpenAI 兼容”不保证同轮 reasoning 回传或 tool_choice 生效。
     if (this.provider === 'opencode') {
-      return !this.isMock && this.model === 'deepseek-v4-pro'
+      return !this.isMock && ['deepseek-v4-pro', 'deepseek-v4.1-flash'].includes(this.model)
         && this.endpoint() === 'https://opencode.ai/inference/go/openai/v1/chat/completions';
     }
     return this.supportsNativeProtocol() && ['deepseek-flash', 'deepseek-v4-pro'].includes(this.model);
