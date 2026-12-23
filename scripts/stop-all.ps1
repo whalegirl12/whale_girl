@@ -41,8 +41,8 @@ Say '  ==========================================' 'Cyan'
 Say ''
 
 $patterns = @(
-  @{ Match = 'bridge\__main__.py'; Label = '微信桥接' },
-  @{ Match = 'server.js';            Label = '鲸鲸服务' }
+  @{ Match = 'bridge\__main__.py'; Label = '微信桥接'; Names = @('python.exe', 'pythonw.exe') },
+  @{ Match = 'server.js';            Label = '鲸鲸服务'; Names = @('node.exe') }
 )
 
 function Find-Targets {
@@ -52,22 +52,33 @@ function Find-Targets {
     foreach ($proc in $procs) {
       if (-not $proc.CommandLine) { continue }
       if ($proc.ProcessId -eq $PID) { continue }
+      if ($proc.Name -notin $p.Names) { continue }
       if ($proc.CommandLine -notlike ('*' + $p.Match + '*')) { continue }
-      # 必须属于本项目，避免误伤同名的别的 node / python
-      $underRoot = $proc.CommandLine.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0
-      if (-not $underRoot) {
-        foreach ($rootMatch in $rootMatches) {
-          if ($proc.CommandLine.IndexOf([string]$rootMatch, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-            $underRoot = $true
+      # 命令行可能只有父目录是 8.3 短名。按完整入口文件核对，不能靠目录子串猜测。
+      $entryRoot = $null
+      $suffix = '\' + $p.Match
+      $entry = [IO.Path]::GetFullPath((Join-Path $root $p.Match))
+      foreach ($part in [regex]::Matches($proc.CommandLine, '(?:^|\s)(?:"([^"]+)"|([^\s"]+))(?=\s|$)')) {
+        $arg = ($part.Groups[1].Value + $part.Groups[2].Value).Replace('/', '\')
+        # deploy.ps1 从安装目录的 runtime\node.exe 启动相对路径，仍须通过后面的数据锁和健康检查。
+        if ($arg -in @('server.js', '.\server.js') -and $p.Match -eq 'server.js' -and $proc.ExecutablePath -and
+            [IO.Path]::GetFullPath($proc.ExecutablePath) -ieq [IO.Path]::GetFullPath((Join-Path $root 'runtime\node.exe'))) {
+          $entryRoot = $rootFull
+          break
+        }
+        if (-not $arg.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($arg -notmatch '^[a-z]:\\') { continue }
+        try {
+          if ([IO.Path]::GetFullPath($arg) -ieq $entry) {
+            $entryRoot = $arg.Substring(0, $arg.Length - $suffix.Length)
             break
           }
-        }
+        } catch { continue }
       }
-      if (-not $underRoot) { continue }
-      # 别碰 DeepSeek Harness 自己的子进程，只杀真正跑 server.js 的那个
-      if ($proc.Name -eq 'DSH Desktop.exe' -and $p.Match -ne 'server.js') { continue }
+      if (-not $entryRoot) { continue }
       $found += [pscustomobject]@{
         Pid = $proc.ProcessId
+        EntryRoot = $entryRoot
         Label = $p.Label
         Desktop = $proc.CommandLine -match '(?:^|\s)"?--desktop-pipe"?(?:\s|$)'
       }
@@ -124,6 +135,17 @@ try {
 $services = @(Find-Targets | Where-Object { $_.Label -eq '鲸鲸服务' })
 $serviceIds = @($services | ForEach-Object { [int]$_.Pid })
 $desktopStopped = $false
+if ($services.Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $dataDir '.data.lock'))) {
+  # 即使命令行不可见，也不能把持有数据锁的内核误判成已经停止。
+  try {
+    $owner = Get-Content -LiteralPath (Join-Path $dataDir '.data.lock') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    if ($owner.version -ne 1 -or $owner.host -ine [Environment]::MachineName -or [int]$owner.pid -le 0 -or
+        (Get-Process -Id ([int]$owner.pid) -ErrorAction SilentlyContinue)) { throw 'busy' }
+  } catch {
+    Say '  数据目录仍忙或无法核对进程，请从启动器停止内核。' 'Yellow'
+    exit 1
+  }
+}
 if ($services.Count -gt 1) {
   Say '  发现多个内核，无法确认归属，请从启动器停止内核。' 'Yellow'
   exit 1
@@ -133,6 +155,7 @@ if ($services.Count -gt 1) {
     if ($owner.version -ne 1 -or $owner.host -ine [Environment]::MachineName -or [int]$owner.pid -ne $serviceIds[0]) {
       throw 'lock'
     }
+    if ($rootMatches -notcontains $services[0].EntryRoot) { $rootMatches += $services[0].EntryRoot }
     if (-not (Request-DesktopStop $serviceIds[0])) { throw 'stop' }
     if (@(Find-Targets).Count -ne 0) { throw 'running' }
     $desktopStopped = $true

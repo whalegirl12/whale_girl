@@ -247,7 +247,7 @@ test('Windows 运维脚本语法、BOM 与地址发现约束', { timeout: 15000 
   assert.match(reset, /data\\\.data\.lock/, 'factory-reset 必须读取本次数据锁');
   assert.match(reset, /-eq\s+\$ownerPid/, 'factory-reset 必须比对数据锁 PID');
   assert.match(stopAll, /prepare-stop/);
-  assert.match(stopAll, /CommandLine\.IndexOf\(\$root/);
+  assert.match(stopAll, /GetFullPath\(\$arg\) -ieq \$entry/, '必须按完整入口路径核对进程归属');
   assert.match(stopAll, /\.data\.lock/);
   assert.match(stopAll, /\$serviceIds -notcontains \[int\]\$health\.pid/);
   assert.doesNotMatch(stopAll, /Get-NetTCPConnection|端口还在监听/);
@@ -371,7 +371,9 @@ test('factory-reset.ps1 只认本次数据锁 PID 的实际端口健康身份', 
 
 test('stop-all 桌面管道只接受原启动器的保存停止确认，不强杀或回退旧端口', { timeout: 45000 }, async t => {
   if (!isWindows) return t.skip('Windows PowerShell');
-  const fixture = makeFixture(t);
+  // 模拟 CI 的混合路径：用户目录已缩短，安装目录仍为长名，脚本再由全短路径调用。
+  const fixture = path.join(shortPathFor(makeFixture(t)), 'whale-desktop-long-folder');
+  fs.mkdirSync(fixture);
   const stopAll = copyScript('stop-all.ps1', fixture);
   const crypto = require('node:crypto');
   const key = crypto.randomBytes(32).toString('hex').toUpperCase();
@@ -410,7 +412,8 @@ test('stop-all 桌面管道只接受原启动器的保存停止确认，不强�
   const paused = path.join(fixture, 'data', 'PAUSED');
   const stop = () => runPowerShell(stopAll, ['-AppRoot', alias], { env, timeout: 16000 });
   writeDataLock(fixture, child.pid + 100000);
-  assert.notEqual((await stop()).status, 0);
+  const mismatch = await stop();
+  assert.notEqual(mismatch.status, 0, mismatch.stdout + mismatch.stderr);
   assert.equal(requests.length, 0, '锁与进程不一致，不能请求启动器停机');
   assert.equal(fs.existsSync(paused), false);
   writeDataLock(fixture, child.pid);
