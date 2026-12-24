@@ -45,6 +45,15 @@ $patterns = @(
   @{ Match = 'server.js';            Label = '鲸鲸服务'; Names = @('node.exe') }
 )
 
+# Node 的 os.hostname() 可能返回长于 Windows 短机器名的完整 DNS 主机名。
+function Test-LocalLockHost($Name) {
+  if ($Name -isnot [string] -or [string]::IsNullOrWhiteSpace($Name)) { return $false }
+  if ([string]::Equals($Name, [Environment]::MachineName, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+  try {
+    return [string]::Equals($Name, [System.Net.Dns]::GetHostName(), [StringComparison]::OrdinalIgnoreCase)
+  } catch { return $false }
+}
+
 function Find-Targets {
   $found = @()
   $procs = Get-CimInstance Win32_Process -ErrorAction Stop
@@ -139,7 +148,7 @@ if ($services.Count -eq 0 -and (Test-Path -LiteralPath (Join-Path $dataDir '.dat
   # 即使命令行不可见，也不能把持有数据锁的内核误判成已经停止。
   try {
     $owner = Get-Content -LiteralPath (Join-Path $dataDir '.data.lock') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-    if ($owner.version -ne 1 -or $owner.host -ine [Environment]::MachineName -or [int]$owner.pid -le 0 -or
+    if ($owner.version -ne 1 -or -not (Test-LocalLockHost $owner.host) -or [int]$owner.pid -le 0 -or
         (Get-Process -Id ([int]$owner.pid) -ErrorAction SilentlyContinue)) { throw 'busy' }
   } catch {
     Say '  数据目录仍忙或无法核对进程，请从启动器停止内核。' 'Yellow'
@@ -152,7 +161,7 @@ if ($services.Count -gt 1) {
 } elseif ($services.Count -eq 1 -and $services[0].Desktop) {
   try {
     $owner = Get-Content -LiteralPath (Join-Path $dataDir '.data.lock') -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-    if ($owner.version -ne 1 -or $owner.host -ine [Environment]::MachineName -or [int]$owner.pid -ne $serviceIds[0]) {
+    if ($owner.version -ne 1 -or -not (Test-LocalLockHost $owner.host) -or [int]$owner.pid -ne $serviceIds[0]) {
       throw 'lock'
     }
     if ($rootMatches -notcontains $services[0].EntryRoot) { $rootMatches += $services[0].EntryRoot }
@@ -173,7 +182,7 @@ if ($services.Count -gt 1) {
     $lockFile = Join-Path $dataDir '.data.lock'
     $owner = Get-Content -LiteralPath $lockFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json
     if ($owner.version -ne 1 -or -not $owner.pid -or -not $owner.host) { throw '无法确认本目录的数据锁身份' }
-    if (([string]$owner.host) -ine ([Environment]::MachineName)) { throw '数据锁来自另一台主机' }
+    if (-not (Test-LocalLockHost $owner.host)) { throw '数据锁来自另一台主机' }
     if ([int]$owner.pid -ne [int]$health.pid) { throw '无法确认本目录的数据锁身份' }
     $configPath = Join-Path $root 'data\config.json'
     if (-not (Test-Path -LiteralPath $configPath)) { $configPath = Join-Path $root 'config.json' }

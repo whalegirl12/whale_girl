@@ -375,6 +375,9 @@ test('stop-all 桌面管道只接受原启动器的保存停止确认，不强�
   const fixture = path.join(shortPathFor(makeFixture(t)), 'whale-desktop-long-folder');
   fs.mkdirSync(fixture);
   const stopAll = copyScript('stop-all.ps1', fixture);
+  // 模拟 Windows 的短机器名与 Node 写入锁的完整 DNS 名不同。
+  const script = fs.readFileSync(stopAll, 'utf8');
+  fs.writeFileSync(stopAll, script.replaceAll('[Environment]::MachineName', "'fixture-short'"));
   const crypto = require('node:crypto');
   const key = crypto.randomBytes(32).toString('hex').toUpperCase();
   // 启动器可能从短路径启动，而 PowerShell 的 GetFullPath 会展开它。
@@ -415,6 +418,14 @@ test('stop-all 桌面管道只接受原启动器的保存停止确认，不强�
   const mismatch = await stop();
   assert.notEqual(mismatch.status, 0, mismatch.stdout + mismatch.stderr);
   assert.equal(requests.length, 0, '锁与进程不一致，不能请求启动器停机');
+  assert.equal(fs.existsSync(paused), false);
+  writeDataLock(fixture, child.pid);
+  const lockPath = path.join(fixture, 'data', '.data.lock');
+  const foreign = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+  foreign.host += '-other';
+  fs.writeFileSync(lockPath, JSON.stringify(foreign));
+  assert.notEqual((await stop()).status, 0);
+  assert.equal(requests.length, 0, '同前缀的其他主机不能请求停机');
   assert.equal(fs.existsSync(paused), false);
   writeDataLock(fixture, child.pid);
   const failed = await stop();
