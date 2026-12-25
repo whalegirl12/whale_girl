@@ -170,6 +170,28 @@ section.highlights .highlights-list .story-caption {
 #updates .tag, #updates .release-version i { background: var(--surface-raised); color: var(--accent); }
 #updates, .download-section { background: var(--surface); }
 .download-section .download-glow { display: none; }
+
+/* The full-bleed surfaces keep a small inset before their centered content. */
+#updates, .download-section { padding-inline: 12px; }
+#updates .eyebrow,
+.dialog-top .eyebrow { font-size: 11px; letter-spacing: .12em; }
+.download-meta, .download-notes { font-size: 12px; }
+.footer-top > span, .footer-bottom, .footer-bottom a { font-size: 11px; }
+@media (max-width: 600px) {
+  #updates, .download-section { padding-inline: 16px; }
+  #updates .eyebrow, .dialog-top .eyebrow { font-size: 11px; }
+  .download-meta, .download-notes { font-size: 12px; }
+  .footer-top > span, .footer-bottom, .footer-bottom a { font-size: 11px; }
+}
+
+/* Keep emphasis and hover depth legible without gradient text or a flat halo. */
+.gradient-text {
+  background: none;
+  background-clip: border-box;
+  color: var(--accent);
+  -webkit-text-fill-color: currentColor;
+}
+.button:hover { box-shadow: 0 6px 20px #78caff35; }
 @media (min-width: 1961px) {
   .seaside { mask-image: linear-gradient(to left, transparent, black 13%); }
 }

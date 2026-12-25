@@ -68,6 +68,97 @@ class AccountMixin:
         me = str(getattr(self, 'me', '') or getattr(self, 'self_wxid', '') or '').strip()
         return bool(me) and same_account(username, me)
 
+    def _contact_identity(self, identifier):
+        """把昵称 / 自定义微信号（alias）/ wxid 任意一种写法解析成同一个联系人。
+
+        返回 {'username','alias','remark','nick'}（字段可能为空串）；读不到，
+        或昵称/备注重名时返回 {}。wxid 和自定义微信号是稳定标识，精确命中；
+        昵称与备注只在唯一命中时采信，避免把消息发给同名的人。
+        """
+        ident = str(identifier or '').strip()
+        if not ident:
+            return {}
+        conn = None
+        try:
+            conn = self.db._contact_conn()
+        except Exception:
+            conn = None
+        if conn is None:
+            return {}
+        try:
+            def rows_of(sql, params=()):
+                try:
+                    return conn.execute(sql, params).fetchall()
+                except Exception:
+                    return None
+
+            full = True
+            sel = "SELECT username, alias, remark, nick_name FROM contact"
+            rows = rows_of(sel + " WHERE username=? LIMIT 1", (ident,))
+            if rows is None:
+                # 老版本联系库没有 alias 列；仍按 wxid / 昵称 / 备注解析。
+                full = False
+                sel = "SELECT username, remark, nick_name FROM contact"
+                rows = rows_of(sel + " WHERE username=? LIMIT 1", (ident,))
+                if rows is None:
+                    return {}
+            if not rows and full:
+                # 自定义微信号，大小写不敏感。
+                rows = rows_of(sel + " WHERE alias=? COLLATE NOCASE LIMIT 1", (ident,)) or []
+            if not rows:
+                # 昵称 / 备注：只有唯一一个联系人才算，重名不猜。
+                rows = rows_of(sel + " WHERE remark=? OR nick_name=? LIMIT 2", (ident, ident)) or []
+                if len(rows) != 1:
+                    rows = []
+            if not rows:
+                return {}
+            row = rows[0]
+
+            def value(index, key):
+                try:
+                    return str(row[index] or '').strip()
+                except Exception:
+                    try:
+                        return str(row[key] or '').strip()
+                    except Exception:
+                        return ''
+
+            return {
+                'username': value(0, 'username'),
+                'alias': value(1, 'alias') if full else '',
+                'remark': value(2 if full else 1, 'remark'),
+                'nick': value(3 if full else 2, 'nick_name'),
+            }
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _contact_title_candidates(self, username):
+        """私聊在微信窗口里可能显示的真实标题：本地备注优先，其次昵称。
+
+        参数可以是 wxid、自定义微信号、昵称/备注任意一种；只认微信本地库里确实
+        写着的名字；读不到就返回空，由调用方决定回退或放弃。
+        """
+        identity = self._contact_identity(username)
+        names = []
+        for value in (identity.get('remark'), identity.get('nick')):
+            value = str(value or '').strip()
+            if value and value not in names and not is_raw_chat_id(value):
+                names.append(value)
+        if not names:
+            # 兼容测试替身和旧驱动：只实现了 get_nickname 时退一步读显示名；
+            # 它读不到名字会原样返回 user，这里必须丢掉，不能把 id 当标题。
+            lookup = identity.get('username') or str(username or '').strip()
+            try:
+                nm = str(self.db.get_nickname(lookup) or '').strip()
+            except Exception:
+                nm = ''
+            if nm and nm not in (lookup, str(username or '').strip()) and not is_raw_chat_id(nm):
+                names.append(nm)
+        return names
+
     def ui_chat_name(self, username, shown=''):
         """给 UI 用的会话名：昵称 / 备注优先，绝不把 wxid / 群 id 丢给会话列表和搜索框。
 
@@ -75,11 +166,35 @@ class AccountMixin:
         数据库查询，不能拿去 open_chat —— 微信不认，搜一次十几秒，连试几次
         整个发送锁就被占住，表现就是「桥接卡死」。这里读不到就返回空，
         让调用方放弃这次发送。
+
+        username 可能是 wxid、自定义微信号或昵称任意一种（三号合一）；私聊在调用方
+        没给出与它不同的显示名时，回本地库按任意一种标识查备注/昵称，取不到也不拿
+        原始标识兜底。
         """
         uname = str(username or '').strip()
         shown = str(shown or '').strip()
         if uname.lower() == 'filehelper' or shown.lower() == 'filehelper':
             return '文件传输助手'
+        is_group = uname.lower().endswith('@chatroom')
+        if uname and not is_group:
+            # 调用方已经给了和 username 不同的显示名时沿用原规则；
+            # 只有它为空、等于 username 或长得像内部 id 时才需回本地库取标题。
+            if shown and shown != uname and not is_raw_chat_id(shown):
+                return shown
+            try:
+                titles = self._contact_title_candidates(uname)
+            except Exception:
+                titles = []
+            for nm in titles or []:
+                if nm and not is_raw_chat_id(nm):
+                    return nm
+            try:
+                nm = str(self.display_name(uname) or '').strip()
+            except Exception:
+                nm = ''
+            if nm and nm != uname and not is_raw_chat_id(nm):
+                return nm
+            return ''
         if shown and not is_raw_chat_id(shown):
             return shown
         if not uname:
@@ -90,7 +205,7 @@ class AccountMixin:
             nm = ''
         if nm and nm != uname and not is_raw_chat_id(nm):
             return nm
-        return self._default_group_title(uname) if uname.lower().endswith('@chatroom') else ''
+        return self._default_group_title(uname) if is_group else ''
 
     def _default_group_title(self, username):
         """用目标群完整的成员名生成会话标题，碰到歧义时交给用户添加群备注。"""
@@ -166,27 +281,63 @@ class AccountMixin:
         实测：群 00000000000@chatroom 在数据库里 nick_name 是空的，会话列表里显示
         「成员甲、成员乙『示例群』」—— 按群名/open_chat 都匹配不上，所以这里把
         「成员名用、连起来」也当候选名。
+
+        私聊的候选名分两类，缺一不可：
+        - 可搜索的自定义微信号（username 本身，不是 wxid_/@chatroom 形式）：放在
+          第一位给 open_chat 当搜索词。昵称可能搜不到，微信号能搜到；
+        - 界面标题：调用方给的显示名 + 本地库里的备注/昵称，给核对用。
+        以前只有微信号一个候选，窗口标题是昵称时永远对不上；只放昵称又可能搜不到人。
         """
         key = (username or '', shown or '')
         if key in self.alias_cache:
             return self.alias_cache[key]
+        uname = str(username or '').strip()
+        shown = str(shown or '').strip()
         out = []
         partial = False
-        if shown and shown != username and (not str(shown).endswith('@chatroom')):
-            out.append(shown)
-        if username and str(username).endswith('@chatroom'):
+        if not uname:
+            if shown and not is_raw_chat_id(shown):
+                out.append(shown)
+        elif not uname.endswith('@chatroom'):
+            # 同一个联系人的三种写法（wxid / 自定义微信号 / 昵称，外加备注）要能互相认。
+            # 搜索词优先用自定义微信号（微信搜索最稳），没有再用传入的显示名/库内标题；
+            # 核对时接受该联系人的全部已知界面名——窗口标题显示备注或昵称都算对。
             try:
-                nm = str(self.db.group_id_to_name(username) or '').strip()
+                identity = self._contact_identity(uname) or {}
+            except Exception:
+                identity = {}
+            alias = str(identity.get('alias') or '').strip()
+            remark = str(identity.get('remark') or '').strip()
+            nick = str(identity.get('nick') or '').strip()
+            for cand in (alias, shown if shown != uname else '', remark, nick, uname):
+                if cand and not is_raw_chat_id(cand):
+                    out.append(cand)
+                    break
+            for cand in (shown, remark, nick, alias, uname, str(identity.get('username') or '').strip()):
+                if cand and cand not in out and not is_raw_chat_id(cand):
+                    out.append(cand)
+            if not out:
+                try:
+                    nm = str(self.display_name(uname) or '').strip()
+                except Exception:
+                    nm = ''
+                if nm and nm not in (uname, str(identity.get('username') or '').strip()) and not is_raw_chat_id(nm):
+                    out.append(nm)
+        else:
+            if shown and shown != uname and (not shown.endswith('@chatroom')):
+                out.append(shown)
+            try:
+                nm = str(self.db.group_id_to_name(uname) or '').strip()
             except Exception:
                 nm = ''
                 partial = True
-            if nm and nm != username:
+            if nm and nm != uname:
                 out.append(nm)
             # 有经解析的默认群标题时，不再从可能更新到一半的成员快照加另一个别名。
-            if not out or (nm and nm != username):
+            if not out or (nm and nm != uname):
                 try:
                     nicks = []
-                    for m in self.db.get_group_members(username) or []:
+                    for m in self.db.get_group_members(uname) or []:
                         if m.get('username') == self.me:
                             continue
                         n = (m.get('remark') or '').strip() or (m.get('nick_name') or '').strip()
@@ -196,10 +347,10 @@ class AccountMixin:
                         out.append('、'.join(nicks))
                 except Exception:
                     partial = True
-        if not out:
-            out.append(shown or username)
-        # wxid / 群 id 在微信里搜不到；装进候选里只会让 open_chat 白搜一轮。
-        out = [x for x in dict.fromkeys(out) if x and not is_raw_chat_id(x)]
+            if not out:
+                out.append(shown or uname)
+            # wxid / 群 id 在微信里搜不到；装进候选里只会让 open_chat 白搜一轮。
+            out = [x for x in dict.fromkeys(out) if x and not is_raw_chat_id(x)]
         if not partial and out:
             self.alias_cache[key] = out
         return out
@@ -252,11 +403,17 @@ class AccountMixin:
 
     def _window_account_matches(self, pid):
         """用进程打开的数据库文件识别账号，窗口隐藏或 UIA 未就绪也能查。"""
+        import psutil
         from pathlib import Path
         account_dir = getattr(self.db, 'account_dir', '')
         if not account_dir:
             return None
-        opened = proc_files.current_budget().query(pid)
+        try:
+            opened = proc_files.current_budget().query(pid)
+        except (psutil.Error, OSError, RuntimeError):
+            # 个别微信进程的 psutil 句柄查询会直接抛异常；账号归属只能判未知，
+            # 不能让一次探测异常中断整条桥接线程。
+            return None
         if opened is None:
             return None
         owners = set()
@@ -281,11 +438,19 @@ class AccountMixin:
         from pathlib import Path
         out = set()
         budget = proc_files.current_budget()
-        pids = [p.pid for p in psutil.process_iter(['pid', 'name'])
-                if (p.info.get('name') or '').lower() in ('weixin.exe', 'wechat.exe')]
-        budget.plan(pids)
+        try:
+            pids = [p.pid for p in psutil.process_iter(['pid', 'name'])
+                    if (p.info.get('name') or '').lower() in ('weixin.exe', 'wechat.exe')]
+            budget.plan(pids)
+        except (psutil.Error, OSError, RuntimeError):
+            # psutil 可能在枚举微信多进程或读取句柄时抛 RuntimeError；
+            # 返回未知状态，让上层继续走安全的未确认分支。
+            return None
         for pid in pids:
-            paths = budget.query(pid)
+            try:
+                paths = budget.query(pid)
+            except (psutil.Error, OSError, RuntimeError):
+                return None
             if paths is None:
                 return None  # 只看到了部分进程，不能断言所选账号未登录。
             for path in paths:

@@ -14,6 +14,8 @@ import urllib.request
 from pathlib import Path
 
 from .atspi import AtspiBridgeError, AtspiWechat, is_filehelper_title
+from .capabilities import image_ffmpeg
+from .moments import poll as poll_moments
 from .catalog import CatalogError, ChatCatalog, contacts_from_workdir
 from .contracts import control_paths
 from .kernel_ipc import KernelEndpoint
@@ -30,7 +32,7 @@ from .db import (
 )
 from .navigator import AtspiNavigationAdapter, Navigator
 from .messages import friendly_message_text, parse_group_content
-from .mentions import format_group_reply
+from .mentions import derive_mention_fields, format_group_reply, resolve_self_names
 from .media import ImageClipboardSender, MediaError
 from .paths import (
     bridge_outbox_file,
@@ -321,7 +323,7 @@ def _heartbeat(
         # Current accessibility snapshots lack sender/direction metadata and
         # never reach the inbound webhook; only the database is a listener.
         "listener": db_ready,
-        "ffmpeg": False,
+        "ffmpeg": bool(image_ffmpeg()),
         "account": account.account if account else "",
         "account_wxid": account.account.rsplit("_", 1)[0] if account else "",
         "account_ok": bool(account),
@@ -543,6 +545,59 @@ def database_message_decision(entry: dict | None, message: dict, own_username: s
     if not database_message_actionable(message, own_username):
         return "skip"
     return "process"
+
+
+def database_inbound_payload(
+    message: dict,
+    *,
+    chat_id: str,
+    chat_type: str,
+    chat_title: str,
+    own_username: str = "",
+    self_names: tuple[str, ...] | list[str] = (),
+) -> dict:
+    """由数据库行组装 /webhook/wechat 入站载荷（与 Windows 桥接字段同名）。
+
+    Linux 从 SQLite 快照只能可靠拿到正文与发送者，因此只推导：
+      - ``at_me`` / ``mentioned_names`` / ``self_names``：群聊正文 @ 显示名、
+        人设名与别名；结构化 atuserlist 只有调用方拿得到时才生效；
+      - ``content_source``：原始文本才标 ``text``，其它类型标 ``derived``。
+    引用回复（reply_to_* / reply_body）与拍一拍（pat）需要内核数据库里尚未
+    读取且未在 Linux 实机核验过的元数据，这里不猜字段，留给内核按缺省处理。
+    """
+    kind = str(message.get("type") or "")
+    text = friendly_message_text(message)
+    parsed = parse_group_content(
+        message.get("content"),
+        str(message.get("sender_username") or ""),
+    )
+    sender = str(message.get("sender_username") or "") or parsed.sender_username or "unknown"
+    is_group = str(chat_type or "").strip().lower() == "group" or str(chat_id or "").endswith("@chatroom")
+    mention_text = text if kind == "文本" else ""
+    mention = derive_mention_fields(
+        mention_text,
+        is_group=is_group,
+        self_usernames=(own_username,) if own_username else (),
+        self_names=self_names,
+        group_title=chat_title if is_group else "",
+    )
+    return {
+        "chat_id": chat_id,
+        "chat_type": "group" if is_group else "private",
+        "user_id": sender,
+        "senderId": sender,
+        "sender_id": sender,
+        "senderName": sender,
+        "nickname": sender,
+        "text": text,
+        "msg_id": str(message.get("msg_id") or ""),
+        "chat_title": chat_title,
+        "local": True,
+        "at_me": mention["at_me"],
+        "mentioned_names": mention["mentioned_names"],
+        "self_names": mention["self_names"],
+        "content_source": "text" if kind == "文本" else "derived",
+    }
 
 
 def pending_reply_decision(pending, sender_enabled: bool) -> str:
@@ -779,7 +834,19 @@ def process_due_reminders(
                     continue
             claim = jobs.claim(job_id, owner, ttl_seconds=300)
             changed = True
+            plugin_task = item.get("kind") == "plugin" or any(item.get(k) for k in (
+                "pluginId", "pluginHash", "pluginEpoch", "pluginAuthRevision", "pluginCall"))
+
+            def check_permission():
+                if not control.auto_allowed():
+                    raise PermissionError("manual_control")
+                if plugin_task and _post("/api/reminders/permission", {"id": item_id},
+                                         token=token, timeout=3).get("ok") is not True:
+                    raise PermissionError("plugin_revoked")
+
+            check_permission()
             navigator.select(target.stable_id)
+            check_permission()
             jobs.mark_sending(job_id, owner, submit_method="atspi")
             submitting = True
             submitted_result = _send_reply(
@@ -1279,11 +1346,22 @@ def run() -> int:
     )
     outbox_cleanup: list[str] = []
     contacts_synced = False
+    next_moments = 0.0
+
+    def same_account():
+        config = load_config()
+        return (sending_enabled(config) and _pid_is_wechat(pid)
+                and _active_accounts(pid, find_accounts(configured_db_root(config))) == [account])
+
     while not STOP:
         if not _pid_is_wechat(pid):
             raise RuntimeError("微信进程已退出或 PID 已变化；桥接停止，不会重启微信")
+        persona_names: tuple[str, ...] = ()
         try:
-            sender_enabled = sending_enabled(load_config())
+            current_config = load_config()
+            sender_enabled = sending_enabled(current_config)
+            # 人设名/别名可能随配置热更新，按轮读取让 @ 判断跟上改名。
+            persona_names = resolve_self_names(current_config)
         except (OSError, ValueError, TypeError):
             sender_enabled = False
         try:
@@ -1428,28 +1506,14 @@ def run() -> int:
                             continue
                         if record_decision == "new":
                             title = target.title
-                            parsed = parse_group_content(
-                                message.get("content"),
-                                str(message.get("sender_username") or ""),
+                            payload = database_inbound_payload(
+                                message,
+                                chat_id=username,
+                                chat_type=target.chat_type,
+                                chat_title=title,
+                                own_username=account.account.rsplit("_", 1)[0],
+                                self_names=persona_names,
                             )
-                            sender = (
-                                str(message.get("sender_username") or "")
-                                or parsed.sender_username
-                                or "unknown"
-                            )
-                            payload = {
-                                "chat_id": username,
-                                "chat_type": target.chat_type,
-                                "user_id": sender,
-                                "senderId": sender,
-                                "sender_id": sender,
-                                "senderName": sender,
-                                "nickname": sender,
-                                "text": friendly_message_text(message),
-                                "msg_id": msg_id,
-                                "chat_title": title,
-                                "local": True,
-                            }
                             result = _post("/webhook/wechat", payload, token=token)
                             if result.get("ok") is not True:
                                 raise RuntimeError("webhook business failure")
@@ -1634,6 +1698,16 @@ def run() -> int:
                 code, api_path = failure_diagnostic(exc)
                 suffix = f" path={api_path}" if api_path else ""
                 print(f"[bridge] database poll failed code={code}{suffix}", flush=True)
+
+        if (sender_enabled and atspi_ready and control.auto_allowed()
+                and time.monotonic() >= next_moments):
+            next_moments = time.monotonic() + 5
+            try:
+                if same_account():
+                    poll_moments(lambda path, body: _post(path, body, token=token, timeout=4),
+                                 account.account, atspi, control, pid, same_account)
+            except Exception as exc:
+                print(f"[bridge] moments unavailable type={type(exc).__name__}", flush=True)
 
         if (
             workdir is not None

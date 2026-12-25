@@ -45,10 +45,20 @@ function createFinalizer({ persona, LIMITS, isEcho, stripInternalTimestamps, str
       // 占额度并拿回执单号：拍没拍成要等桥接 /api/pat/ack 回来才落账（BUGS #128）。
       if (!decision.patId && typeof this.reservePat === 'function') decision.patId = this.reservePat(decision.msg);
     }
-    // 正文里的 emoji 剥出来，单独发一条
+    const chance = persona.emojiChanceFor(this.config);
+    // 内置颜文字不走 emojiRe；先在拆 emoji 之前按完整字符串剥掉，避免
+    // 颜文字里的符号先被拆散后留下半截。
+    if (chance === 0 && Array.isArray(persona.KAOMOJI)) {
+      for (const kaomoji of persona.KAOMOJI) {
+        if (kaomoji) text = text.split(kaomoji).join('');
+      }
+      text = text.replace(/[ \t]{2,}/g, ' ').trim();
+    }
+    // 正文里的 emoji 剥出来，单独发一条；是否真的发送由颜文字开关决定。
     const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F1E6}-\u{1F1FF}\u{FE0F}]/gu;
     const foundEmoji = (text.match(emojiRe) || []).join('');
     if (foundEmoji) text = text.replace(emojiRe, '').replace(/[ \t]+$/g, '').trim();
+    const allowedEmoji = chance > 0 ? foundEmoji : '';
     // 去掉波浪号、句号、感叹号，像真人打字一样干净
     text = text.replace(/[~～]+/g, '').replace(/[。！!]+/g, '。').replace(/[ \t]{2,}/g, ' ').trim();
     // 脏话换成年轻人的说法。
@@ -177,7 +187,7 @@ function createFinalizer({ persona, LIMITS, isEcho, stripInternalTimestamps, str
     if (decision.action === 'command') {
       // 延迟落库时命令路径同样有可发内容（text 已在前面判过非空）。
       if (deferStore) persist();
-      return foundEmoji ? [text, foundEmoji] : [text];
+      return allowedEmoji ? [text, allowedEmoji] : [text];
     }
     const maxBubbles = Math.max(1, Number(this.config.chat.maxBubbles) || 2);
     const hard = LIMITS.maxOutputHard || 4000;
@@ -212,12 +222,8 @@ function createFinalizer({ persona, LIMITS, isEcho, stripInternalTimestamps, str
     }
     // 仅当本轮确实拆出了多段文字时，保留用户要求的文字发送方式。
     decision.separateText = preferSeparate && bubbles.length > 1;
-    // emoji / 颜文字单独一条发，不粘在句末。
-    // 以前回加和「颜文字用量」概率绑在一起（M28）：chance=0（关/吵架模式）时模型自带的
-    // emoji 被剥掉就再也回不来。现在解耦：模型自带的 emoji 无论概率多少都按原设计
-    // 回加成单独一条气泡，只有「随机补表情」才看概率。
-    const chance = persona.emojiChanceFor(this.config);
-    let extra = decision.diaryExpanded ? '' : (foundEmoji || '');
+    // emoji / 颜文字单独一条发，不粘在句末。模型自带的表情也必须遵守关闭开关。
+    let extra = decision.diaryExpanded ? '' : allowedEmoji;
     if (!decision.diaryExpanded && !error && decision.action === 'reply' && !extra && chance > 0 && this.rng() <= chance) {
       // 颜文字和 emoji 各一半，这样「颜文字用量」调高后真的能看到颜文字
       extra = this.rng() < 0.5

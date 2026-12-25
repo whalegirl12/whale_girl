@@ -131,6 +131,25 @@ test('定时器：取消后不再执行，stopAll 清空全部任务', async () 
   assert.deepEqual(s.list(), []);
 });
 
+test('定时器：stopAllAndDrain 取消新调度并等待已触发任务结束', async () => {
+  const clock = fakeClock();
+  const s = new Scheduler({ now: clock.now, timers: clock.timers });
+  let release;
+  let finished = false;
+  const gate = new Promise(resolve => { release = resolve; });
+  s.every('drain.me', 10, async () => { await gate; finished = true; });
+  await clock.advance(10);
+  let drained = false;
+  const closing = s.stopAllAndDrain().then(() => { drained = true; });
+  await Promise.resolve();
+  assert.equal(drained, false);
+  release();
+  await closing;
+  assert.equal(finished, true);
+  assert.equal(drained, true);
+  assert.equal(clock.pending(), 0);
+});
+
 test('定时器：一次性任务到点执行一次，然后自动移除', async () => {
   const clock = fakeClock();
   const s = new Scheduler({ now: clock.now, timers: clock.timers });

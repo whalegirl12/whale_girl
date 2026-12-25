@@ -2,6 +2,8 @@
 
 /**
  * 用宿主当前版本把市场目录整体复验一遍：哪个插件在新版本上会被拒，发布前就能看见。
+ * 清单按自己声明的代次（appEpoch 默认 1 / appCompatibility 的每个 range）校验；
+ * 显式传 appEpoch 时只验证那一个代次，避免把正式 1.x 的合法清单误报为不兼容。
  *
  * 为什么判定放在宿主、而不是市场 CI 里另写一份：清单规则只有一份
  * （src/services/pluginProtocol.js）。市场再实现一遍就会出现「两边都绿、装上却拒」，
@@ -17,6 +19,7 @@ const crypto = require('node:crypto');
 const { validateManifest, validateThemeManifest } = require('../src/services/pluginProtocol');
 
 const DEFAULT_INDEX = 'index-v5.json';
+const SUPPORTED_APP_EPOCHS = Object.freeze([1, 2]);
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -27,8 +30,24 @@ function describe(error) {
   return error && error.message ? error.message : String(error);
 }
 
+/**
+ * 目录同时服务两代宿主：顶层 appEpoch 缺省为 1，appCompatibility 的每个 range
+ * 各自声明适用代次。调用方显式指定 appEpoch 时只验证那一个代次；否则尝试条目
+ * 声明的每个代次——只支持正式 1.x（epoch 2）的合法清单不能被默认 epoch 1 误报。
+ */
+function candidateEpochs(manifest, appEpoch) {
+  if (appEpoch !== undefined) return [appEpoch];
+  if (Array.isArray(manifest.appCompatibility)) {
+    const declared = [...new Set(manifest.appCompatibility
+      .map(range => range && typeof range === 'object' ? range.appEpoch : undefined)
+      .filter(epoch => SUPPORTED_APP_EPOCHS.includes(epoch)))];
+    if (declared.length) return declared;
+  }
+  return SUPPORTED_APP_EPOCHS.includes(manifest.appEpoch) ? [manifest.appEpoch] : [1];
+}
+
 /** 单条目录条目：清单能不能过当前宿主，包文件还在不在、摘要对不对。 */
-function verifyEntry(entry, { market, appVersion }) {
+function verifyEntry(entry, { market, appVersion, appEpoch } = {}) {
   const reasons = [];
   const manifest = entry && typeof entry.manifest === 'object' ? entry.manifest : null;
   const identity = {
@@ -39,13 +58,20 @@ function verifyEntry(entry, { market, appVersion }) {
   };
   if (!manifest) return { ...identity, ok: false, reasons: ['目录条目缺少 manifest 对象'] };
 
-  try {
-    const raw = Buffer.from(JSON.stringify(manifest));
-    if (identity.kind === 'theme') validateThemeManifest(raw, { appVersion });
-    else validateManifest(raw, { appVersion });
-  } catch (error) {
-    reasons.push(describe(error));
+  let failure = null;
+  let accepted = false;
+  for (const epoch of candidateEpochs(manifest, appEpoch)) {
+    try {
+      const raw = Buffer.from(JSON.stringify(manifest));
+      if (identity.kind === 'theme') validateThemeManifest(raw, { appVersion, appEpoch: epoch });
+      else validateManifest(raw, { appVersion, appEpoch: epoch });
+      accepted = true;
+      break;
+    } catch (error) {
+      failure = failure || error;
+    }
   }
+  if (!accepted) reasons.push(describe(failure));
 
   const record = entry.package;
   if (!record || typeof record.path !== 'string' || !record.path) {
@@ -77,12 +103,12 @@ function verifyEntry(entry, { market, appVersion }) {
  * 复验整个目录。条目按插件等级和主题类型统计，方便看出新版本会伤到哪一类扩展。
  * personas 走另一个目录，这里只处理 index-v5.json 的功能插件与主题。
  */
-function verifyMarket(root, { appVersion, index = DEFAULT_INDEX } = {}) {
+function verifyMarket(root, { appVersion, appEpoch, index = DEFAULT_INDEX } = {}) {
   const market = path.resolve(root);
   const manifestPath = path.join(market, index);
   const entries = readJson(manifestPath);
   if (!Array.isArray(entries)) throw new Error(`${index} 必须是数组`);
-  const results = entries.map((entry) => verifyEntry(entry, { market, appVersion }));
+  const results = entries.map((entry) => verifyEntry(entry, { market, appVersion, appEpoch }));
   const levels = {};
   for (const row of results) {
     const key = row.kind === 'theme' ? 'theme' : row.level === null ? 'unknown' : String(row.level);

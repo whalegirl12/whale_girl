@@ -172,6 +172,19 @@ test('没有冷却：私聊也能连续发；同一会话同时只排一个任�
   assert.equal(service.plan({ ...msg, platform: 'web' }, '其他'), null, '非微信平台不排表情包');
 });
 
+test('category 模式允许模型指定的图号候选进入发送队列', (t) => {
+  const { root, cfg } = fixture(t);
+  const [item] = upload(cfg, root);
+  const meanings = require('../src/adapters/stickerMeanings');
+  const original = meanings.resolve;
+  meanings.resolve = () => ({ path: path.join(root, 'data/stickers/开心', item.name), emotion: 'pack:fixture' });
+  t.after(() => { meanings.resolve = original; });
+  const service = new StickerService(cfg);
+  const job = service.plan({ platform: 'wechat', chatId: 'numbered-choice' }, '图:1 开心图');
+  assert.equal(job.status, 'reserved');
+  assert.equal(fs.existsSync(job.path), true);
+});
+
 test('文字发送失败立即取消同会话预留表情包，后续请求不用等待超时', (t) => {
   const { root, cfg } = fixture(t);
   upload(cfg, root);
@@ -483,6 +496,7 @@ test('根目录还有图但迁移为 0：warn 说清它们不会被发送', asyn
   catch (err) { if (['EPERM', 'EACCES'].includes(err.code)) { t.skip('无创建链接权限'); return; } throw err; }
   const log = loggerStub();
   const service = new StickerService(cfg, { logger: log });
+  t.after(() => service.stop());
   // 迁移已经挪到 listen 之后（startMaintenance），这里显式跑一次
   await service.startMaintenanceNow();
   assert.ok(log.lines.some((line) => line.startsWith('warn') && line.includes('根目录还有')), log.lines.join('|'));
@@ -497,4 +511,59 @@ test('桥接：mock-only Python安全行为测试', (t) => {
   const result = spawnSync(py, ['-B', path.join(__dirname, 'test_sticker_transport.py')], { stdio: 'inherit' });
   assert.equal(result.error, undefined);
   assert.equal(result.status, 0);
+});
+
+
+for (const boundary of ['import', 'migrate', 'refresh']) test(`D2-R37 stop drains maintenance at ${boundary} without restarting index`, async t => {
+  const { cfg } = fixture(t);
+  const meanings = require('../src/adapters/stickerMeanings');
+  const s = new StickerService(cfg);
+  let release, entered;
+  const gate = new Promise(resolve => { release = resolve; });
+  const ready = new Promise(resolve => { entered = resolve; });
+  const report = { moved: 0, deduplicated: 0, errors: [] };
+  let migrated = 0, refreshed = 0, started = 0;
+  t.mock.method(s, 'importPresets', async () => { if (boundary === 'import') { entered(); await gate; } });
+  t.mock.method(stickers, 'migrateLegacyAsync', async () => {
+    migrated++;
+    if (boundary === 'migrate') { entered(); await gate; }
+    return report;
+  });
+  t.mock.method(s, 'ensureDiscovered', () => {});
+  t.mock.method(meanings, 'forConfig', () => ({
+    async refresh() { refreshed++; if (boundary === 'refresh') { entered(); await gate; } },
+    start() { started++; }, stop() {},
+  }));
+  const working = s.startMaintenanceNow();
+  await ready;
+  const task = s._maintenancePromise;
+  const duplicate = s.startMaintenanceNow();
+  assert.strictEqual(s._maintenancePromise, task);
+  let settled = false;
+  const closing = s.stop();
+  assert.strictEqual(closing, s.stop());
+  closing.then(() => { settled = true; });
+  await Promise.resolve();
+  assert.equal(settled, false);
+  release();
+  await Promise.all([working, duplicate, closing]);
+  assert.equal(started, 0);
+  assert.equal(migrated, boundary === 'import' ? 0 : 1);
+  assert.equal(refreshed, boundary === 'refresh' ? 1 : 0);
+});
+
+
+test('D2-R37 immediate is cancelled and failed maintenance remains observable', async t => {
+  const { cfg } = fixture(t);
+  const pending = new StickerService(cfg);
+  let runs = 0;
+  t.mock.method(pending, '_runMaintenance', async () => { runs++; });
+  pending.startMaintenance();
+  await pending.stop();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(runs, 0);
+  const failed = new StickerService(cfg);
+  t.mock.method(failed, '_runMaintenance', async () => { throw new Error('fixture maintenance failed'); });
+  await assert.rejects(failed.startMaintenanceNow(), /fixture maintenance/);
+  await assert.rejects(failed.stop(), err => err.errors.some(error => /fixture maintenance/.test(error.message)));
 });

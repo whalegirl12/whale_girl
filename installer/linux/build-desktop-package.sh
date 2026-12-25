@@ -13,16 +13,10 @@ if [ ! -d "$BUNDLE" ]; then
   echo "Flutter Linux bundle is missing. Run: (cd launcher_flutter && flutter build linux --release)" >&2
   exit 1
 fi
-mkdir -p "$OUT" "$STAGE/$NAME"
-for entry in package.json server.js src bridge bridge_linux linux config assets scripts vendor tools docs; do
-  if [ -e "$ROOT/$entry" ]; then
-    cp -a "$ROOT/$entry" "$STAGE/$NAME/"
-  fi
-done
+mkdir -p "$OUT"
+node "$ROOT/scripts/package-payload.js" stage linux-desktop "$STAGE/$NAME" "$ROOT"
 mkdir -p "$STAGE/$NAME/launcher_flutter/build/linux/x64/release"
 cp -a "$BUNDLE" "$STAGE/$NAME/launcher_flutter/build/linux/x64/release/"
-mkdir -p "$STAGE/$NAME/installer"
-cp -a "$ROOT/installer/linux" "$STAGE/$NAME/installer/"
 node "$ROOT/scripts/platform-version.js" linux --stage "$STAGE/$NAME/package.json"
 find "$STAGE/$NAME" -type d -name __pycache__ -prune -exec rm -rf {} +
 sh "$ROOT/installer/linux/archive-pair.sh" "$STAGE" "$OUT" "$NAME"

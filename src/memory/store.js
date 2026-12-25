@@ -15,10 +15,9 @@ const episode = require('./episode');
 const compression = require('./compression');
 const retrieval = require('./retrieval');
 const search = require('./search');
-const scope = require('./scope');
-const sharedStore = require('./sharedStore');
 const record = require('./record');
 const recordStore = require('./recordStore');
+const { chatHash } = require('./hash');
 const format = require('./format');
 const extractor = require('./extractor');
 const formatVersion = require('./formatVersion');
@@ -77,9 +76,7 @@ class Store {
     this.nowFn = typeof now === 'function' ? now : () => now;
     this.llm = llm;
     this.limits = {
-      maxSessions: Number(limits.maxSessions) || 200,
       maxMessages: Number(limits.maxMessages) || LIMITS.maxMessagesPerChat,
-      maxNotesPerUser: Number(limits.maxNotesPerUser) || LIMITS.maxPreferencesPerPerson,
       // 对话预算由 config.memory.dialogueBudget 传入（app.js 就是这么传的），没传就用默认 5,500。
       // 分片（recent / memory / summary / reserve / relations）全部由 budgetPlan 按比例算出来，
       // 这里只保存用户可调的那一个数。
@@ -92,6 +89,10 @@ class Store {
     this.digest = [];
     this.stats = { messages: 0, replies: 0 };
     this._background = new Set();
+    this._taskErrors = [];
+    this._recoveryPromise = null;
+    this._shutdownPromise = null;
+    this._closing = false;
     // 格式闸：只认当前格式，不认识的版本直接拒绝启动。
     // 必须放在 ChatStore 构造之前 —— 它初始化时会重写 manifest，把 formatVersion 抹掉，
     // 之后就再也判断不出「这个目录本来是旧格式」。
@@ -170,6 +171,7 @@ class Store {
   /* ------------------------------ 会话 ------------------------------ */
 
   ensureSession(key, meta = {}) {
+    this._assertOpen();
     const chatId = String(key || 'default').slice(0, 240);
     const chat = this.chatStore.ensureChat(chatId, meta);
     if (!this.sessions.has(chatId)) this.sessions.set(chatId, this._view(chat));
@@ -178,6 +180,7 @@ class Store {
   }
 
   setGeneratedTitle(key, value) {
+    this._assertOpen();
     const title = String(value || '').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 60);
     if (!title) return;
     const chat = this.chatStore.ensureChat(key);
@@ -197,6 +200,7 @@ class Store {
   }
 
   markSeen(key, msgId) {
+    this._assertOpen();
     if (!msgId) return;
     const chat = this.chatStore.ensureChat(key);
     const id = String(msgId);
@@ -208,6 +212,7 @@ class Store {
   }
 
   redactLastMessage(key, replacement = '（已隐藏）') {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     return this.chatStore.redactLast(chat, replacement);
   }
@@ -215,6 +220,7 @@ class Store {
   /* ------------------------------ 消息 ------------------------------ */
 
   appendMessage(key, message = {}) {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     const at = Number(message.ts) || this._now();
     const role = message.role === 'assistant' ? 'assistant' : 'user';
@@ -252,7 +258,7 @@ class Store {
   /** 记录是唯一事实源：事实写进这个人的 subjects，不再写人物卡 */
   _writeFacts(chat, uid, facts, entry) {
     const id = String(uid || '');
-    if (!id || !Array.isArray(facts) || !facts.length) return;
+    if (!id || !Array.isArray(facts) || !facts.length || chat.deleted) return;
     const existing = recordStore.readSubjects(this.memoryDir, id);
     const merged = record.mergeFacts(existing, facts, {
       uid: id, scope: `chat:${chat.hash}`, source: { chatId: chat.chatId, messageIds: [entry.id] },
@@ -269,7 +275,7 @@ class Store {
   /** 中期记录（摘要 / 事件 / 关系）只追加到 timeline */
   _appendTimeline(chat, records) {
     const list = (Array.isArray(records) ? records : []).filter(Boolean);
-    if (!list.length) return 0;
+    if (!list.length || chat.deleted) return 0;
     const n = recordStore.appendTimeline(chat.dir, list);
     this.chatStore.markRecordsDirty(chat);
     return n;
@@ -345,8 +351,7 @@ class Store {
           softTrigger: this.plan.recentSoft,
           compressChunk: this.plan.compressChunk,
         })
-          .catch(() => false)
-          .then(() => { chat.softPreparing = false; });
+          .finally(() => { chat.softPreparing = false; });
         this._track(Promise.resolve(task));
       }
     }
@@ -389,18 +394,29 @@ class Store {
     }
   }
 
+  _assertOpen() {
+    if (this._closing) throw Object.assign(new Error('Store is closing'), { code: 'STORE_CLOSED' });
+  }
+
   _track(promise) {
-    this._background.add(promise);
-    Promise.resolve(promise).catch(() => {}).then(() => this._background.delete(promise));
+    const task = Promise.resolve(promise);
+    this._background.add(task);
+    task.then(() => this._background.delete(task), error => {
+      this._taskErrors.push(error);
+      this._background.delete(task);
+    });
+    return task;
   }
 
   messages(key, limit = 24) {
+    this._assertOpen();
     const chat = this.chatStore.chats.get(String(key || '').slice(0, 240));
     if (!chat) return [];
     return chat.messages.slice(-Math.max(0, Number(limit) || 0));
   }
 
   recentCareMessages(key, limit = 3) {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     const count = Math.max(0, Math.min(10, Number(limit) || 0));
     if (!count) return [];
@@ -450,89 +466,11 @@ class Store {
    * @returns {Array<{chunk:object, score:number}>}
    */
   searchArchive(key, query, { topK = 3 } = {}) {
+    this._assertOpen();
     if (!query) return [];
     const index = this._archiveIndex(key);
     if (!index) return [];
     return search.search(index, query, { topK });
-  }
-
-  /**
-   * 这一轮的可见性上下文。
-   *
-   * 群聊必须带成员名单：跨会话的公开事实只有在当事人「也在场」时才注入，
-   * 否则小明的口味会出现在他根本不在的群里 —— 那比泄漏更让人不适。
-   * 名单来自本 chat 已建卡的人；宁可少注入，不猜。
-   */
-  audienceOf(key, { uid = '', isGroup = false } = {}) {
-    const chat = this.chatStore.ensureChat(key);
-    const roster = new Set();
-    if (chat) {
-      for (const card of chat.people.values()) {
-        if (card && card.uid) roster.add(String(card.uid));
-      }
-    }
-    return scope.buildAudience({
-      chatHash: chat ? chat.hash : '',
-      isGroup: isGroup === true,
-      uid,
-      roster,
-    });
-  }
-
-  /** 把「名字」解析成本群里的 uid：只认本 chat 已有的卡，不跨群查人 */
-  _resolveMentionUids(key, names = []) {
-    const chat = this.chatStore.ensureChat(key);
-    const out = [];
-    if (!chat || !Array.isArray(names) || !names.length) return out;
-    const wanted = new Set(names.map((n) => String(n || '').trim()).filter(Boolean));
-    if (!wanted.size) return out;
-    for (const card of chat.people.values()) {
-      if (!card) continue;
-      const labels = [card.name, card.nickname].filter(Boolean).map(String);
-      if (labels.some((label) => wanted.has(label))) out.push(String(card.uid));
-    }
-    return out;
-  }
-
-  /**
-   * 本轮可以注入的公开事实：当前说话人 + 被提到的人。
-   * 不注入全群所有人的公开卡：50 个人各几条，预算直接爆，而且和当前话题无关。
-   */
-  sharedFor(key, { uid = '', isGroup = false, mentionedNames = [] } = {}) {
-    const audience = this.audienceOf(key, { uid, isGroup });
-    const subjects = new Set();
-    if (uid) subjects.add(String(uid));
-    for (const id of this._resolveMentionUids(key, mentionedNames)) subjects.add(id);
-    if (!subjects.size) return { records: [], audience };
-    const records = sharedStore.forSubjects(this.memoryDir, subjects, audience);
-    return { records, audience };
-  }
-
-  /**
-   * 晋升一条事实到共享池（显式操作，不在聊天热路径上）。
-   *
-   * @param {string} key chatId
-   * @param {string} uid 事实所属的人
-   * @param {{id?:string, text?:string}} target 用 id 或文本定位那条记录
-   * @param {{approvedBy?:string, audience?:string}} [opts]
-   */
-  promoteFact(key, uid, target = {}, { approvedBy = 'explicit', audience = 'all' } = {}) {
-    const chat = this.chatStore.ensureChat(key);
-    if (!chat || !chat.people.has(String(uid))) return { ok: false, reason: 'no_card' };
-    // 记录是唯一事实源：从 subjects/timeline 里找那条要公开的事实
-    const records = this.chatStore.recordsOf(chat);
-    const id = target.id ? String(target.id) : '';
-    const text = target.text ? String(target.text).trim() : '';
-    const source = records.find((r) => (
-      r.subject === String(uid) && (id ? r.id === id : (text && r.text.includes(text)))
-    ));
-    if (!source) return { ok: false, reason: 'not_found' };
-    return sharedStore.promote(this.memoryDir, source, { approvedBy, audience });
-  }
-
-  /** 撤销公开：只删共享池副本，源记录不动 */
-  revokeShared(uid, id) {
-    return sharedStore.revoke(this.memoryDir, uid, id);
   }
 
   /**
@@ -548,6 +486,7 @@ class Store {
     mentionedNames = [], relationsEnabled = undefined, tokenScale = 1,
     historyTurns = 0, groupHistoryTurns = 0,
   } = {}) {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     const at = Number(now) || this._now();
     const factor = Number(tokenScale);
@@ -679,6 +618,7 @@ class Store {
   }
 
   checkpoint(key) {
+    this._assertOpen();
     // 只给已经存在的会话落 checkpoint：系统通知等早退消息没有 session，
     // 不能因为一次 ignore 就在磁盘上建出空会话目录。
     const chat = this.chatStore.chats.get(String(key));
@@ -689,6 +629,7 @@ class Store {
 
   /** 旧 API：把当前会话 meta 落盘（state 改动后调用） */
   markDirty(key) {
+    this._assertOpen();
     if (key) {
       const chat = this.chatStore.chats.get(String(key));
       if (chat) this.chatStore.saveMeta(chat, { immediate: true });
@@ -700,6 +641,7 @@ class Store {
   /* ------------------------------ 人物卡 ------------------------------ */
 
   profile(key, uid, name) {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     const registry = this.chatStore.ensurePerson(chat, uid, name);
     const card = this.chatStore.getCard(chat, uid) || registry;
@@ -707,6 +649,7 @@ class Store {
   }
 
   setNickname(key, uid, nickname) {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     const card = this.chatStore.ensurePerson(chat, uid);
     card.nickname = trimText(nickname, 60);
@@ -715,6 +658,7 @@ class Store {
   }
 
   displayName(key, uid, fallback = '群友') {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     const card = this.chatStore.getCard(chat, uid);
     if (!card) return fallback;
@@ -727,6 +671,7 @@ class Store {
    * 4.3 起写的是记录，不是人物卡。
    */
   addNote(key, uid, note, meta = {}) {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     this.chatStore.ensurePerson(chat, uid, meta.name || '');
     const raw = typeof note === 'string' ? { text: note } : (note || {});
@@ -771,6 +716,7 @@ class Store {
   }
 
   manualRemember(key, uid, textValue) {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     this.chatStore.ensurePerson(chat, uid);
     const lastMsg = chat.messages[chat.messages.length - 1];
@@ -796,6 +742,7 @@ class Store {
   }
 
   removeNote(key, uid, needle) {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     const target = personCard.normalizeText(needle);
     const scope = `chat:${chat.hash}`;
@@ -812,6 +759,7 @@ class Store {
   }
 
   touchNotes(key, uid, texts, now = null) {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     const at = Number(now) || this._now();
     const targets = new Set((texts || []).map((t) => personCard.normalizeText(t)).filter(Boolean));
@@ -831,6 +779,7 @@ class Store {
   }
 
   listNotes(key) {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     const out = [];
     for (const registry of chat.people.values()) {
@@ -848,7 +797,8 @@ class Store {
   /** 记录读写的小工具：读这个人的 subjects → 交给 mutate → 写回（含容量裁剪） */
   _saveSubjectRecords(chat, uid, mutate) {
     const id = String(uid || '');
-    if (!id) return [];
+    // 会话清空/重置后可能还有旧对象被异步任务或调用方持有；deleted 对象不能再写回 subjects。
+    if (!id || chat.deleted) return [];
     const before = recordStore.readSubjects(this.memoryDir, id);
     const after = record.capByKind(mutate(before), { caps: this._subjectCaps(), now: this._now() });
     recordStore.writeSubjects(this.memoryDir, id, after);
@@ -875,6 +825,7 @@ class Store {
 
   /** 配置热更新后重算预算分片；否则界面/硬上限用新值、检索窗口用启动时旧值。 */
   replan(config = null) {
+    this._assertOpen();
     const cfg = config || null;
     if (cfg && cfg.memory && Number(cfg.memory.dialogueBudget) > 0) {
       this.limits.dialogueBudget = Number(cfg.memory.dialogueBudget);
@@ -901,6 +852,7 @@ class Store {
   }
 
   setSummary(key, textValue, meta = {}) {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     const body = trimText(textValue, 1200);
     const lastSeq = (chat.messages[chat.messages.length - 1] || {}).seq || 0;
@@ -915,6 +867,7 @@ class Store {
   }
 
   setMuted(key, ms) {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     chat.meta.state.mutedUntil = this._now() + Math.max(0, ms);
     this.chatStore.saveMeta(chat, { immediate: true });
@@ -922,20 +875,71 @@ class Store {
   }
 
   resetSession(key) {
+    this._assertOpen();
     const chatId = String(key || '');
-    if (!this.chatStore.deleteChat(chatId)) return false;
+    if (!chatId) return false;
+    const chat = this.chatStore.chats.get(chatId) || null;
+    // 已归档的会话不在 chats 里，但 archive/<hash>/ 和 subjects 记录还在；按 chatId 算 hash 继续清。
+    const hash = chat ? chat.hash : chatHash(chatId);
+    if (chat && !this.chatStore.deleteChat(chatId)) return false;
+    let cleaned = Boolean(chat);
     this.sessions.delete(chatId);
-    return true;
+    if (this._archiveCache) this._archiveCache.delete(chatId);
+
+    // chat 目录之外还有三处：chats/<hash>/（异常残留/未加载的目录）、人员档案里的长期记录、归档目录。
+    const chatDir = path.join(this.chatStore.chatRoot, hash);
+    if (fs.existsSync(chatDir)) {
+      try {
+        fs.rmSync(chatDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 });
+        cleaned = true;
+      } catch (err) {
+        if (this.logger) this.logger.warn('删除会话目录失败：' + describeError(err));
+        return false;
+      }
+    }
+    try {
+      // subjects 按人归并、混有多个会话的记录：只移除 scope/来源属于这个会话的那些，原子重写其他人的。
+      const result = recordStore.purgeChatRecords(this.memoryDir, { chatId, chatHash: hash });
+      if (result.removed) cleaned = true;
+    } catch (err) {
+      if (this.logger) this.logger.warn('清理会话长期记录失败：' + describeError(err));
+      return false;
+    }
+    const archiveDir = path.join(this.memoryDir, 'archive', hash);
+    if (fs.existsSync(archiveDir)) {
+      try {
+        fs.rmSync(archiveDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 40 });
+        cleaned = true;
+      } catch (err) {
+        if (this.logger) this.logger.warn('删除会话归档目录失败：' + describeError(err));
+        return false;
+      }
+    }
+    return cleaned;
   }
 
   resetAll() {
+    this._assertOpen();
     this.sessions.clear();
     this.digest = [];
     this.stats = { messages: 0, replies: 0 };
+    if (this._archiveCache) this._archiveCache.clear();
     this.chatStore.resetAll();
+    try {
+      // 长期记录按人存、不在 chat 目录里，清空全部记忆时必须一起清掉；不动已废弃的 shared/、legacy/。
+      recordStore.clearAllSubjects(this.memoryDir);
+    } catch (err) {
+      if (this.logger) this.logger.warn('清空长期记录失败：' + describeError(err));
+    }
+    try {
+      fs.rmSync(path.join(this.memoryDir, 'archive'), { recursive: true, force: true, maxRetries: 3, retryDelay: 40 });
+    } catch (err) {
+      if (this.logger) this.logger.warn('清空归档目录失败：' + describeError(err));
+    }
   }
 
   reloadFromDisk() {
+    this._assertOpen();
     const n = this.chatStore.reload();
     this._syncSessions();
     return n;
@@ -946,6 +950,7 @@ class Store {
    * 不重建 chat 对象（避免打断正在进行的回复），只重建预览映射。
    */
   refreshSessions() {
+    this._assertOpen();
     this._syncSessions();
     return this.sessions.size;
   }
@@ -994,6 +999,7 @@ class Store {
   /* ------------------------------ 动作账本 ------------------------------ */
 
   appendEvent(key, event) {
+    this._assertOpen();
     if (!key) return null;
     let clamped = null;
     try {
@@ -1018,11 +1024,13 @@ class Store {
   }
 
   events(key, limit = 12) {
+    this._assertOpen();
     const chat = this.chatStore.ensureChat(key);
     return chat.meta.events.slice(-Math.max(0, Number(limit) || 0));
   }
 
   updateEvent(key, ts, patch = {}) {
+    this._assertOpen();
     if (!key || !ts) return null;
     const chat = this.chatStore.ensureChat(key);
     for (let i = chat.meta.events.length - 1; i >= 0; i -= 1) {
@@ -1041,7 +1049,12 @@ class Store {
 
   /* ------------------------------ episode / 维护 ------------------------------ */
 
-  async closeEpisode(key, { reason = 'manual', now = null, llm = null } = {}) {
+  closeEpisode(key, options = {}) {
+    this._assertOpen();
+    return this._track(this._closeEpisode(key, options));
+  }
+
+  async _closeEpisode(key, { reason = 'manual', now = null, llm = null } = {}) {
     const chat = this.chatStore.ensureChat(key);
     const at = Number(now) || this._now();
     if (!chat.meta.episode) {
@@ -1060,7 +1073,16 @@ class Store {
   }
 
   /** 启动：30 分钟空闲补写 L2；超预算按需压缩。不阻塞服务启动。 */
-  async startupRecovery({ llm = null } = {}) {
+  startupRecovery(options = {}) {
+    if (this._recoveryPromise) return this._recoveryPromise;
+    this._assertOpen();
+    const task = this._track(Promise.resolve().then(() => this._runRecovery(options)));
+    this._recoveryPromise = task;
+    task.then(() => { this._recoveryPromise = null; }, () => { this._recoveryPromise = null; });
+    return task;
+  }
+
+  async _runRecovery({ llm = null } = {}) {
     const model = llm || this.llm;
     const tasks = [];
     for (const chat of this.chatStore.chats.values()) {
@@ -1071,9 +1093,12 @@ class Store {
         logger: this.logger,
         now: this._now(),
       });
-      if (idle) tasks.push(idle.then((r) => (r && r.closed ? 1 : 0)));
+      if (idle) tasks.push(this._track(Promise.resolve(idle).then((r) => (r && r.closed ? 1 : 0))));
     }
-    const closed = (await Promise.all(tasks)).reduce((a, b) => a + b, 0);
+    const results = await Promise.allSettled(tasks);
+    const errors = results.filter(r => r.status === 'rejected').map(r => r.reason);
+    if (errors.length) throw new AggregateError(errors, 'Store recovery failed');
+    const closed = results.reduce((sum, r) => sum + r.value, 0);
     for (const chat of this.chatStore.chats.values()) {
       const before = compression.recentTokens(chat, { currentSeq: 0 });
       if (before > this.plan.recent) {
@@ -1097,6 +1122,7 @@ class Store {
 
   /** 每天一次：过期、去重、关闭闲置话题、归档（4.3 起清理的是记录，不是人物卡） */
   sweep(now = null) {
+    this._assertOpen();
     const at = Number(now) || this._now();
     let evicted = 0;
     for (const chat of this.chatStore.chats.values()) {
@@ -1195,22 +1221,47 @@ class Store {
   /* ------------------------------ 生命周期 ------------------------------ */
 
   flush() {
+    this._assertOpen();
     return this.chatStore.flush();
   }
 
   close() {
-    try { this.chatStore.close(); } catch { /* ignore */ }
+    // 旧调用方会在 close 后立即删除临时目录：无后台工作时仍同步关闭文件。
+    if (!this._shutdownPromise && !this._background.size) return this._finishShutdown();
+    return this.shutdown();
   }
 
-  /** 等后台任务（测试/退出用） */
+  _finishShutdown() {
+    this._closing = true;
+    const errors = [...this._taskErrors];
+    try { this.chatStore.close(); } catch (err) { errors.push(err); }
+    this._shutdownPromise = errors.length
+      ? Promise.reject(new AggregateError(errors, 'Store shutdown failed')) : Promise.resolve();
+    this._shutdownPromise.catch(() => {}); // 兼容忽略返回值的旧 close 调用；await 仍会收到错误。
+    return this._shutdownPromise;
+  }
+
+  shutdown() {
+    if (this._shutdownPromise) return this._shutdownPromise;
+    this._closing = true;
+    this._shutdownPromise = (async () => {
+      const errors = [];
+      try { await this.drain(); } catch (err) { errors.push(err); }
+      try { this.chatStore.close(); } catch (err) { errors.push(err); }
+      if (errors.length) throw new AggregateError(errors, 'Store shutdown failed');
+    })();
+    this._shutdownPromise.catch(() => {});
+    return this._shutdownPromise;
+  }
+
+  /** 等待派生任务也收尾；已移除任务的失败仍保留在账本中。 */
   async drain() {
-    await Promise.all([...this._background]);
+    do { await Promise.allSettled([...this._background]); } while (this._background.size);
+    if (this._taskErrors.length) throw new AggregateError([...this._taskErrors], 'Store background tasks failed');
   }
 }
 
 module.exports = { Store, readStoreFile, trimText };
-
-
 
 
 

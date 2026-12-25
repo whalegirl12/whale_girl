@@ -83,13 +83,47 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
             XTypeGroup(label: '诊断压缩包', extensions: ['zip'])
           ]);
       if (location == null) return;
+      Map<String, dynamic>? status;
+      String doctor = 'doctor 未运行';
+      try {
+        final response = await c.api.get('/api/status', timeoutSeconds: 5);
+        if (response.ok) status = response.data;
+      } catch (_) {
+        status = null;
+      }
+      try {
+        final process = await Process.start(
+          c.platform.nodeRuntime,
+          ['server.js', '--doctor'],
+          workingDirectory: c.platform.rootDirectory,
+          runInShell: false,
+        );
+        final stdout = process.stdout.transform(utf8.decoder).join();
+        final stderr = process.stderr.transform(utf8.decoder).join();
+        try {
+          final code = await process.exitCode
+              .timeout(const Duration(seconds: 15), onTimeout: () {
+            process.kill();
+            throw TimeoutException('doctor 超时');
+          });
+          doctor = '退出码 $code\n${await stdout}${await stderr}'.trim();
+        } catch (error) {
+          doctor = 'doctor 执行失败：$error';
+        }
+      } catch (error) {
+        doctor = 'doctor 无法启动：$error';
+      }
       final process = await Process.start(c.platform.nodeRuntime,
           ['launcher_flutter/scripts/diagnostic-report.cjs'],
           workingDirectory: c.platform.rootDirectory);
       final output = process.stdout.transform(utf8.decoder).join();
       final errors = process.stderr.transform(utf8.decoder).join();
-      process.stdin.write(
-          jsonEncode({'includeRaw': _includeRaw, 'logs': c.logs.join('\n')}));
+      process.stdin.write(jsonEncode({
+        'includeRaw': _includeRaw,
+        'logs': c.logs.join('\n'),
+        'status': status,
+        'doctor': doctor,
+      }));
       await process.stdin.close();
       final code = await process.exitCode.timeout(const Duration(seconds: 30),
           onTimeout: () {
@@ -170,13 +204,13 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     );
   }
 
-  Future<void> _runAndShow({
+  Future<bool> _runAndShow({
     required String title,
     required String executable,
     required List<String> args,
     Duration timeout = const Duration(minutes: 5),
   }) async {
-    if (_busy) return;
+    if (_busy) return false;
     setState(() => _busy = true);
     try {
       final result = await Process.run(
@@ -193,7 +227,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         },
       ).timeout(timeout);
       final output = '${result.stdout}${result.stderr}'.trim();
-      if (!mounted) return;
+      if (!mounted) return false;
       await showAppDialog(
         context,
         title: title,
@@ -203,8 +237,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         confirm: '知道了',
         danger: result.exitCode != 0,
       );
+      return result.exitCode == 0;
     } on TimeoutException {
-      if (!mounted) return;
+      if (!mounted) return false;
       await showAppDialog(
         context,
         title: '$title超时',
@@ -212,8 +247,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         confirm: '知道了',
         danger: true,
       );
+      return false;
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted) return false;
       await showAppDialog(
         context,
         title: '$title失败',
@@ -221,6 +257,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         confirm: '知道了',
         danger: true,
       );
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -257,16 +294,60 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   }
 
   Future<void> _restoreMemory() async {
-    final location = await openFile(
-      acceptedTypeGroups: const <XTypeGroup>[
-        XTypeGroup(label: '记忆备份', extensions: <String>['json']),
-      ],
+    final script =
+        p.join(c.platform.rootDirectory, 'scripts', 'memory-tool.js');
+    final node = c.platform.nodeRuntime;
+    List<Map<String, dynamic>> snapshots = [];
+    try {
+      final result = await Process.run(node, [script, 'list', '--json'],
+          workingDirectory: c.platform.rootDirectory, runInShell: false);
+      if (result.exitCode == 0) {
+        final decoded = jsonDecode('${result.stdout}');
+        if (decoded is List) {
+          snapshots = decoded
+              .whereType<Map<dynamic, dynamic>>()
+              .map((item) => Map<String, dynamic>.from(item))
+              .toList(growable: false);
+        }
+      }
+    } catch (_) {
+      // 外部备份文件仍可恢复；快照列表失败时在选择界面说明原因。
+    }
+    if (!mounted) return;
+    final source = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => LauncherDialog(
+        title: const H2('选择记忆备份'),
+        actions: [
+          LauncherButton('选择备份文件',
+              kind: LauncherButtonKind.primary,
+              onPressed: () => Navigator.pop(dialogContext, 'file')),
+          LauncherButton('取消', onPressed: () => Navigator.pop(dialogContext)),
+        ],
+        child: snapshots.isEmpty
+            ? const Small('没有找到应用自动快照。也可以选择外部备份文件。')
+            : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Small('应用自动快照（新到旧）'),
+                for (final item in snapshots)
+                  LauncherButton(
+                    '${item['name'] ?? '记忆快照'} · ${item['sessions'] ?? 0} 个聊天 / ${item['messages'] ?? 0} 条消息',
+                    onPressed: () =>
+                        Navigator.pop(dialogContext, '${item['file'] ?? ''}'),
+                  ),
+              ]),
+      ),
     );
-    if (location == null || !mounted) return;
+    if (source == null || !mounted) return;
+    final selectedFile = source == 'file'
+        ? await openFile(acceptedTypeGroups: const <XTypeGroup>[
+            XTypeGroup(label: '记忆备份', extensions: <String>['json']),
+          ]).then((file) => file?.path)
+        : source;
+    if (selectedFile == null || selectedFile.isEmpty || !mounted) return;
     final confirmed = await showAppDialog(
       context,
       title: '恢复记忆',
-      body: '将恢复：${location.path}\n\n'
+      body: '将恢复：$selectedFile\n\n'
           '恢复前会先停止由启动器接管的内核与桥接，并确认数据目录已空闲。'
           '外部启动的内核不会被强行终止。',
       confirm: '恢复',
@@ -286,16 +367,16 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       );
       return;
     }
-    await _runAndShow(
+    final restored = await _runAndShow(
       title: '恢复记忆',
       executable: c.platform.nodeRuntime,
       args: <String>[
         p.join(c.platform.rootDirectory, 'scripts', 'memory-tool.js'),
         'restore',
-        location.path,
+        selectedFile,
       ],
     );
-    if (!mounted) return;
+    if (!restored || !mounted) return;
     final restart = await showAppDialog(
       context,
       title: '恢复完成',

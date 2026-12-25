@@ -15,7 +15,14 @@ function create(runtime) {
   return {
     'stickers.status@1': () => {
       if (!features.isOn(runtime.config, 'stickers')) return { status: { ok: true, enabled: false, jobs: [] } };
-      return { status: runtime.stickerService.status() };
+      // 能力声明 sideEffect:none，但 StickerService.status() 会顺手 ensureDiscovered() 写
+      // data/sticker-categories.json，并在维护完成后排期 startMaintenance()。插件只读查询不能落盘：
+      // 这里用原型委托屏蔽两个写入钩子，其余扫描/投影仍走同一份 status() 实现；
+      // 目录发现继续由启动维护（startMaintenance）和启动器轮询（HTTP statusAsync）负责。
+      const readOnly = Object.create(runtime.stickerService);
+      readOnly.ensureDiscovered = () => [];
+      readOnly.startMaintenance = () => false;
+      return { status: readOnly.status() };
     },
 
     // 桥接开工前问一次：总开关、代次、还有哪些任务在飞。

@@ -1,5 +1,6 @@
 'use strict';
 
+const { matchesYears } = require('./temporal');
 const TIME_SENSITIVE_RE = /(最新|现在|今年|目前|当前|今天|今日|刚刚|实时|这周|本周|最近几天|这两天|出到几|第几代|什么型号|哪个版本|多少钱|什么价|行情|发布会|刚出|新出)/;
 const STOP_WORDS = /(帮我|请问|请|一下|查查|查一查|搜搜|搜索|看看|我想知道|谁是|是谁|这个|那个|什么|怎么|为什么|是不是|有没有|最新|现在|目前|当前|今天|多少钱|什么价|价格是|怎么样|如何|的|吗|呢|啊|呀|吧|了|嘛|呗)/gi;
 const GENERIC = new Set(['谁是', '是谁', '这个', '那个', '一个', '什么', '怎么', '为什', '时候', '东西',
@@ -18,7 +19,8 @@ function expandBrand(text) {
 }
 
 function queryTokens(query) {
-  const text = expandBrand(String(query || '').replace(/\bsite:[a-z0-9.-]+/gi, '')).replace(STOP_WORDS, ' ');
+  const text = expandBrand(String(query || '').replace(/\bsite:[a-z0-9.-]+/gi, ''))
+    .replace(/\b(?:after|before):\S+/gi, '').replace(/20\d{2}年?|今年|去年|前年/g, ' ').replace(STOP_WORDS, ' ');
   const tokens = (text.match(/[a-z0-9][a-z0-9+.\-]{1,}/gi) || []).map(x => x.toLowerCase());
   for (const run of text.match(/[\u4e00-\u9fa5]{2,}/g) || []) {
     for (let i = 0; i + 1 < run.length; i++) tokens.push(run.slice(i, i + 2));
@@ -42,20 +44,26 @@ function modelNames(text) {
 
 function relevanceScore(query, item) {
   const hay = `${item.title || ''} ${item.snippet || ''}`.toLowerCase();
+  if (/top\s*\d+|榜单|排名|名单|前\s*\d+/i.test(query)
+    && !/top\s*\d+|榜单|排名|名单|ranking|ranked|best\s+players/i.test(hay)) return 0;
   if (/(手机|机器|机型|型号|iphone)/i.test(query) && /(蔷薇科|苹果属|malus|水果|落叶乔木|果树)/i.test(hay)) return 0;
+  if (/\bcs(?:2|go)?\b.*top\s*\d+/i.test(query)
+    && /cs\s*rankings|院校|高校|大学|计算机学科/i.test(hay)) return 0;
   const models = modelNames(query);
   const found = modelNames(hay);
   if (models.length && !models.every(x => found.includes(x))) return 0;
-  const tokens = queryTokens(query);
+  if (!matchesYears(query, item)) return 0;
+  const tokens = queryTokens(query).filter(t => !/^20\d{2}$/.test(t));
   if (!tokens.length) return 1;
   const hits = tokens.filter(t => hay.includes(t) || (ALIASES[t] || []).some(a => hay.includes(a)));
   if (!hits.length) return 0;
   // 有明确英文实体时，不能只靠“价格/更新”等泛词留下另一种产品。
-  const entities = tokens.filter(t => /^[a-z]/.test(t) && !['pro', 'max', 'plus', 'mini', 'air'].includes(t));
+  const entities = tokens.filter(t => /^[a-z]/.test(t) && !['pro', 'max', 'plus', 'mini', 'air'].includes(t) && !/^top\d+$/.test(t));
   if (entities.length && !entities.some(t => hay.includes(t) || (ALIASES[t] || []).some(a => hay.includes(a)))) return 0;
   // 中文短主体（小米汽车、小蓝鲸、北京）不能仅靠“价格/天气”等需求词命中。
   // 长句暂不强行切实体，避免二字分词把自然问句误当成完整专名。
   const topics = cleanQuery(query).replace(/\bsite:[a-z0-9.-]+/gi, '')
+    .replace(/20\d{2}年?|今年|去年|前年/g, ' ')
     .replace(/B站|哔哩哔哩|微博|今日头条/gi, ' ')
     .replace(/明天|后天|多少度|天气|气温|温度|预报|下雨|下雪|会不会|会|价格|报价|行情|热搜|热榜|新闻|更新|进度|发布|上市|机型|型号|机器|推荐|是什么|怎么样/g, ' ')
     .match(/[\u4e00-\u9fa5]{2,}/g) || [];
@@ -66,8 +74,10 @@ function relevanceScore(query, item) {
 }
 
 function keepRelevant(query, results) {
-  return results.map((item, index) => ({ item, index, score: relevanceScore(query, item) }))
-    .filter(x => x.score > 0).sort((a, b) => b.score - a.score || a.index - b.index).map(x => x.item);
+  const ranked = results.map((item, index) => ({ item, index, score: relevanceScore(query, item) }))
+    .filter(x => x.score > 0).sort((a, b) => b.score - a.score || a.index - b.index);
+  const threshold = (ranked[0]?.score || 0) * 0.25;
+  return ranked.filter(x => x.score >= threshold).map(x => x.item);
 }
 
 function parseSnippetAgeDays(snippet, nowMs = Date.now()) {

@@ -59,6 +59,19 @@ class ReminderDeliveryTests(unittest.TestCase):
         ]
         return changed, acks
 
+    def test_revoked_plugin_after_navigation_never_submits(self):
+        self.due[0]["kind"] = "plugin"
+        with mock.patch.object(daemon, "_get", return_value={"items": self.due}), \
+             mock.patch.object(daemon, "_post", side_effect=[{"ok": True}, {"ok": False}, {"ok": True}]), \
+             mock.patch.object(daemon, "read_messages", return_value=[]), \
+             mock.patch.object(daemon, "_send_reply") as send:
+            daemon.process_due_reminders(atspi=mock.Mock(), navigator=self.navigator,
+                catalog=self.catalog, workdir=self.root, account=self.account, keys={},
+                token="fixture", jobs=self.jobs, control=self.control)
+        self.navigator.select.assert_called_once()
+        send.assert_not_called()
+        self.assertEqual(self.terminal_job()["status"], "failed")
+
     def terminal_job(self):
         jobs = self.jobs.snapshot()["jobs"]
         self.assertEqual(len(jobs), 1)

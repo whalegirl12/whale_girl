@@ -664,15 +664,15 @@
       "id": "api.voice",
       "section": "api",
       "title": "语音（识别）",
-      "note": "接收微信语音并识别成文字；关闭后不下载、不请求，并删除专用语音 Key。",
+      "note": "接收微信语音并识别成文字；关闭只停止下载和请求，不会自动删除专用语音 Key。",
       "layout": "tab",
-      "saveMode": "per-field /api/config and clear-secrets",
+      "saveMode": "per-field /api/config",
       "fields": [
         {
           "path": "voice.enabled",
           "label": "启用语音识别",
           "kind": "bool",
-          "hint": "关闭后不下载语音、不请求 ASR，并删除专用语音 Key；不会删除聊天 Key。",
+          "hint": "关闭后不下载语音、不请求 ASR；不会自动删除已保存的语音 Key，也不会删除聊天 Key。需要清除时请手动编辑 config.json / data/settings.json，或调用本机 /api/config/clear-secrets。",
           "min": null,
           "max": null,
           "step": null,
@@ -896,15 +896,15 @@
       "id": "api.search",
       "section": "api",
       "title": "搜索",
-      "note": "搜索 API 总开关；关闭会清空服务商列表并删除搜索 Key。",
+      "note": "搜索 API 总开关；关闭只停止调用第三方搜索，不会清空服务商列表或删除搜索 Key。",
       "layout": "tab",
-      "saveMode": "per-field /api/config and clear-secrets",
+      "saveMode": "per-field /api/config",
       "fields": [
         {
           "path": "websearch.api.enabled",
           "label": "启用搜索 API",
           "kind": "bool",
-          "hint": "关闭时不调用任何第三方搜索 API，并清空已添加的 API、删除已保存的搜索 Key。开启后先走 API，失败或没有结果再回退本地 Bing/360。",
+          "hint": "关闭时不调用任何第三方搜索 API，本地 Bing/360 仍可用；已选服务商和已保存的搜索 Key 都会保留，不会自动清空或删除。开启后先走 API，失败或没有结果再回退本地 Bing/360。",
           "min": null,
           "max": null,
           "step": null,
@@ -972,6 +972,14 @@
             {
               "value": "zhihu",
               "label": "知乎搜索"
+            },
+            {
+              "value": "qwen",
+              "label": "阿里云百炼搜索"
+            },
+            {
+              "value": "tavily",
+              "label": "Tavily 搜索"
             }
           ],
           "unit": "",
@@ -1051,6 +1059,72 @@
             "path": "websearch.zhihu.accessSecret",
             "requestPath": "patch.websearch.zhihu.accessSecret",
             "readPath": "config.websearch.zhihu.accessSecret",
+            "clear": {
+              "method": "POST",
+              "endpoint": "/api/config/clear-secrets",
+              "requestPath": "paths[]"
+            }
+          },
+          "group": "api.search"
+        },
+        {
+          "path": "websearch.qwen.apiKey",
+          "label": "百炼搜索 Key",
+          "kind": "secret",
+          "hint": "阿里云百炼开通后填写 sk- 开头的 Key；留空表示不改",
+          "min": null,
+          "max": null,
+          "step": null,
+          "options": [],
+          "unit": "",
+          "isInteger": true,
+          "inputMin": null,
+          "inputMax": null,
+          "optionsSource": null,
+          "editable": true,
+          "multiple": false,
+          "valueType": "string",
+          "visibleWhen": null,
+          "interface": {
+            "kind": "config-patch",
+            "method": "POST",
+            "endpoint": "/api/config",
+            "path": "websearch.qwen.apiKey",
+            "requestPath": "patch.websearch.qwen.apiKey",
+            "readPath": "config.websearch.qwen.apiKey",
+            "clear": {
+              "method": "POST",
+              "endpoint": "/api/config/clear-secrets",
+              "requestPath": "paths[]"
+            }
+          },
+          "group": "api.search"
+        },
+        {
+          "path": "websearch.tavily.apiKey",
+          "label": "Tavily Key",
+          "kind": "secret",
+          "hint": "在 Tavily 控制台申请；留空表示不改",
+          "min": null,
+          "max": null,
+          "step": null,
+          "options": [],
+          "unit": "",
+          "isInteger": true,
+          "inputMin": null,
+          "inputMax": null,
+          "optionsSource": null,
+          "editable": true,
+          "multiple": false,
+          "valueType": "string",
+          "visibleWhen": null,
+          "interface": {
+            "kind": "config-patch",
+            "method": "POST",
+            "endpoint": "/api/config",
+            "path": "websearch.tavily.apiKey",
+            "requestPath": "patch.websearch.tavily.apiKey",
+            "readPath": "config.websearch.tavily.apiKey",
             "clear": {
               "method": "POST",
               "endpoint": "/api/config/clear-secrets",
@@ -2172,8 +2246,8 @@
           "label": "媒体缓存保留几天",
           "kind": "num",
           "hint": "",
-          "min": 0,
-          "max": 90,
+          "min": 1,
+          "max": 365,
           "step": 1,
           "options": [],
           "unit": "",
@@ -2200,8 +2274,8 @@
           "label": "媒体缓存上限(MB)",
           "kind": "num",
           "hint": "",
-          "min": 0,
-          "max": 10000,
+          "min": 10,
+          "max": 100000,
           "step": 1,
           "options": [],
           "unit": "",
@@ -2660,13 +2734,16 @@
     {
       "id": "search.removeProvider",
       "group": "api.search",
-      "kind": "array-edit-and-secret-clear",
+      "kind": "array-edit-keeps-secrets",
       "fields": [
         "websearch.api.providers",
         "websearch.deepseek.apiKey",
-        "websearch.zhihu.accessSecret"
+        "websearch.zhihu.accessSecret",
+        "websearch.qwen.apiKey",
+        "websearch.tavily.apiKey"
       ],
-      "interface": "config-patch+clear-secrets"
+      "detail": "取消勾选服务商只会重写 websearch.api.providers；已保存的搜索 Key 不会被清空或删除，只有显式调用 /api/config/clear-secrets 才会删除。",
+      "interface": "config-patch"
     }
   ],
   "actions": [

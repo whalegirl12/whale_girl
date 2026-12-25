@@ -16,6 +16,13 @@ const { applySettings } = require('../settings');
 const SECRET_FIELDS = ['apiKey', 'visionApiKey'];
 const PERSONA_PLUGIN_BLOCKED = ['model'];
 const PLUGIN_BLOCKED_SETTINGS = ['cover', 'coverDataRoot', 'coverRoot', 'dataRoot'];
+// 端点是密钥的收件地址：插件若能改 baseUrl/provider/视觉端点（或 mock 开关），宿主保存的 Key
+// 会在下一次请求里被发给新地址。这些字段只允许本机设置页/宿主调用写入；插件请求只要带了就整条拒绝，
+// 不能静默忽略后还返回成功，否则插件无法知道自己的配置没有生效。
+const PLUGIN_CONNECTION_FIELDS = [
+  'provider', 'baseUrl', 'model', 'mock',
+  'visionModel', 'visionProvider', 'visionBaseUrl', 'visionCopyFromChat',
+];
 
 function bodyOf(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw error('invalid_host_capability_input');
@@ -29,6 +36,9 @@ function withoutSecrets(body) {
 }
 
 function pluginSettingsBody(body) {
+  if (PLUGIN_CONNECTION_FIELDS.some(key => Object.hasOwn(body, key))) {
+    throw error('plugin_connection_settings_forbidden');
+  }
   const out = withoutSecrets(body);
   for (const key of PLUGIN_BLOCKED_SETTINGS) delete out[key];
   return out;

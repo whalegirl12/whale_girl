@@ -299,6 +299,36 @@ test('朋友圈 HTTP 全链路：请求、鉴权领取、回传与读取', async
     assert.equal(patched.autoLike, false);
     assert.equal(patched.autoReadEveryHours, 6);
 
+    // 启动器按配置路径提交（moments.autoLike），在线路由也要认这种写法。
+    const dotted = await (await fetch(app.url + '/api/moments/settings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ 'moments.autoLike': true, 'moments.autoReadEveryHours': 4 }),
+    })).json();
+    assert.equal(dotted.autoLike, true);
+    assert.equal(dotted.autoReadEveryHours, 4);
+
+    const auto = await (await fetch(app.url + '/api/moments/settings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        'moments.autoComment': true, 'moments.autoCommentMaxPerDay': 2,
+        'moments.autoCommentMinGapMinutes': 30, 'moments.autoCommentMaxChars': 24,
+        'moments.autoCommentWindow': '08:00-22:00',
+        'moments.autoCommentTargets': 'wxid-a wxid-b',
+        'moments.autoCommentUseImage': false,
+      }),
+    })).json();
+    assert.equal(auto.ok, true);
+    const autoComment = await (await fetch(app.url + '/api/moments/auto-comment')).json();
+    assert.equal(autoComment.ok, true);
+    assert.equal(autoComment.settings.enabled, true);
+    assert.deepEqual(autoComment.settings.targets, ['wxid-a', 'wxid-b']);
+    assert.equal(autoComment.settings.maxPerDay, 2);
+    assert.equal(autoComment.settings.minGapMinutes, 30);
+    assert.equal(autoComment.settings.maxChars, 24);
+    assert.equal(autoComment.settings.window, '08:00-22:00');
+    assert.equal(autoComment.settings.useImage, false);
+    assert.equal(autoComment.status.enabled, true);
+
     const latest = await (await fetch(app.url + '/api/moments/latest')).json();
     assert.equal(latest.snapshot.items[0].text, '测试动态');
 
@@ -634,4 +664,81 @@ test('素材不足时清除上次文案和配图状态，本次没有进入发�
   assert.equal(publisher.status().imageReason, '');
   assert.equal(publisher.status().image, false);
   assert.equal(publisher.claim('account'), null);
+});
+
+
+test('D2-R36 terminal close invalidates jobs, cancels schedules, and rejects late completion', async t => {
+  const scheduler = new Scheduler();
+  const s = new MomentsService({ scheduler, config: { moments: { autoReadEveryHours: 1, autoLike: true } }, llm: { isMock: false } });
+  s.startAutoRead();
+  s.stopAutoRead(); s.startAutoRead();
+  assert.ok(scheduler.jobs.has('moments.autoRead'), 'configuration stop is restartable');
+  const request = s.request(); s.claim('acct');
+  s.scheduleAutoLike(s.job);
+  let writes = 0;
+  t.mock.method(s, 'saveLatest', () => { writes++; });
+  s.onReadComplete = () => { writes++; };
+  const close = s.close();
+  assert.strictEqual(close, s.stop());
+  assert.equal(s.job.status, 'cancelled');
+  assert.equal(s.expiry, null);
+  assert.equal(scheduler.jobs.size, 0);
+  for (const invoke of [() => s.request(), () => s.action(), () => s.claim('acct'),
+    () => s.complete({ id: request.id, account: 'acct', items: [] })]) assert.throws(invoke, /已关闭/);
+  await close;
+  assert.equal(writes, 0);
+  const executing = new MomentsService();
+  executing.action({ action: 'like', publisher: 'peer', keyword: 'fixture' });
+  executing.claim('acct'); executing.begin(executing.job.id, 'acct');
+  await executing.close();
+  assert.equal(executing.job.status, 'unconfirmed');
+});
+
+for (const boundary of ['judge', 'wait']) test(`D2-R36 close waits for autoLike at ${boundary} and prevents later writes`, async t => {
+  const s = new MomentsService({ config: { moments: { autoLikeMaxPerDay: 3 } } });
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let entered;
+  const ready = new Promise(resolve => { entered = resolve; });
+  const picks = [{ id: 'x', confidence: 0.99 }];
+  s.judgeLikes = async () => { if (boundary === 'judge') { entered(); return gate; } return picks; };
+  s.waitForJob = async () => { entered(); return gate; };
+  let actions = 0, writes = 0;
+  s.action = () => { actions++; return { id: 'action' }; };
+  s.markAttempt = () => { writes++; };
+  s.markLiked = () => { writes++; };
+  const work = s.autoLike({ items: [{ id: 'x', nickname: 'peer', text: '今天真是美好的一天' }] });
+  await ready;
+  const closing = s.close();
+  let settled = false;
+  closing.then(() => { settled = true; });
+  await Promise.resolve();
+  assert.equal(settled, false);
+  release(boundary === 'judge' ? picks : { status: 'unconfirmed' });
+  await Promise.all([work, closing]);
+  assert.equal(actions, boundary === 'judge' ? 0 : 1);
+  assert.equal(writes, 0);
+});
+
+
+test('D2-R36 close clears local auto timers and wakes polling promises', async t => {
+  const s = new MomentsService({ config: { moments: { autoReadEveryHours: 1, autoLike: true } }, llm: { isMock: false } });
+  s.startAutoRead();
+  const request = s.request();
+  s.scheduleAutoLike(s.job);
+  const polling = s.ensureFresh({ waitMs: 60000 });
+  assert.ok(s._timers.size >= 2);
+  await s.close();
+  assert.equal(s._timers.size, 0);
+  assert.equal(s.autoTimer, null);
+  assert.deepEqual(await polling, { ok: false, error: 'closed' });
+  assert.throws(() => s.complete({ id: request.id }), /已关闭/);
+});
+
+test('D2-R36 autoLike error remains observable at shutdown after task removal', async () => {
+  const s = new MomentsService({ config: { moments: { autoLikeMaxPerDay: 3 } } });
+  s.judgeLikes = async () => { throw Object.assign(new Error('fixture model'), { code: 'MODEL_FAIL' }); };
+  await s.autoLike({ items: [{ id: 'x', text: '今天真是美好的一天' }] });
+  assert.equal(s._tasks.size, 0);
+  await assert.rejects(s.close(), err => err.errors.some(error => error.code === 'MODEL_FAIL'));
 });

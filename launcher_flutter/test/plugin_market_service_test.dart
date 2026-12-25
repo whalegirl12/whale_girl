@@ -6,6 +6,8 @@ import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_category.dart';
 import 'package:whale_launcher/data/plugins/plugin_market_service.dart';
+import 'package:whale_launcher/data/theme/launcher_executable_theme.dart';
+import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
 
 void main() {
   late Directory directory;
@@ -51,6 +53,26 @@ void main() {
 
     await service.uninstall('test-tool');
     expect(await service.listInstalled(), isEmpty);
+  });
+
+  test('an explicit empty permission selection grants no optional capability',
+      () async {
+    await service.install(service.validatePackage(_pluginZip()));
+    await service.enable(
+      'test-tool',
+      const PluginInstallPermissions(
+        approvedProviders: <String>[],
+        approvedCalls: <String>[],
+        approvedDataAccess: <String>[],
+      ),
+    );
+    final installed = (await service.listInstalled()).single;
+    final grant = jsonDecode(
+        await File('${installed.installDirectory}/grant.json')
+            .readAsString()) as Map<String, dynamic>;
+    expect(grant['approvedProviders'], isEmpty);
+    expect(grant['approvedCalls'], isEmpty);
+    expect(grant['approvedDataAccess'], isEmpty);
   });
 
   test('lists residual plugin data directories without installed packages',
@@ -233,6 +255,142 @@ void main() {
     }
   });
 
+  test('schema 1 full HTML theme retains declared assets after restart',
+      () async {
+    final archive = Archive()
+      ..addFile(
+        ArchiveFile.string('plugin.json',
+            _executableThemeManifestJson(minAppVersion: '4.9.0')),
+      )
+      ..addFile(ArchiveFile.string('theme.json', _fullThemeJson()))
+      ..addFile(ArchiveFile.string('ui/index.html', '<!doctype html>'))
+      ..addFile(ArchiveFile.string('ui/theme.css', 'body { color: white; }'))
+      ..addFile(
+        ArchiveFile.string('ui/theme.js', 'document.title = "sample";'),
+      )
+      ..addFile(ArchiveFile.bytes('ui/logo.png', _pngBytes));
+    final bundle = service.validatePackage(
+      Uint8List.fromList(ZipEncoder().encodeBytes(archive)),
+    );
+    expect(
+        bundle.files.keys,
+        containsAll(<String>[
+          'ui/index.html',
+          'ui/theme.css',
+          'ui/theme.js',
+          'ui/logo.png',
+        ]));
+
+    await service.install(bundle);
+    final reopened = PluginMarketService(rootDirectory: directory.path);
+    try {
+      final installed = (await reopened.listInstalled()).single;
+      final theme = jsonDecode(
+        await File('${installed.installDirectory}/theme.json').readAsString(),
+      ) as Map<String, dynamic>;
+      expect(theme['schema'], 1);
+      for (final asset in <String>[
+        'ui/index.html',
+        'ui/theme.css',
+        'ui/theme.js',
+        'ui/logo.png',
+      ]) {
+        expect(
+            File('${installed.installDirectory}/$asset').existsSync(), isTrue,
+            reason: '$asset survives install and restart');
+      }
+      final executable = LauncherExecutableTheme.parse(
+        package: LauncherThemePackage.parse(
+          installed.bundle.entryBytes,
+          allowExecutable: true,
+        ),
+        installDirectory: installed.installDirectory,
+        archiveFiles: <String>{
+          'plugin.json',
+          installed.manifest.entry,
+          ...installed.bundle.files.keys,
+        },
+        checkFiles: true,
+      );
+      expect(executable.fullSurface?.entry, 'ui/index.html');
+      expect(executable.assets,
+          <String>['ui/theme.css', 'ui/theme.js', 'ui/logo.png']);
+    } finally {
+      reopened.close();
+    }
+  });
+
+  test('documented HTML full theme example passes package validation', () {
+    final paths = <String>[
+      'plugin.json',
+      'theme.json',
+      'ui/index.html',
+      'ui/style.css',
+      'ui/app.js',
+      'ui/whale.svg',
+    ];
+    final archive = Archive();
+    for (final path in paths) {
+      final file = File('examples/html-full-theme/$path');
+      archive.addFile(
+          ArchiveFile(path, file.lengthSync(), file.readAsBytesSync()));
+    }
+    final bundle = service.validatePackage(
+      Uint8List.fromList(ZipEncoder().encodeBytes(archive)),
+    );
+    expect(bundle.manifest.id, 'html-full-example');
+    expect(bundle.manifest.isExecutableTheme, isTrue);
+    expect(bundle.files.keys, containsAll(paths.skip(2)));
+  });
+
+  test('full HTML theme requires a 4.9.0 minimum host version', () {
+    for (final minimum in ['4.5.0', '4.8.99', '4.9.0']) {
+      final archive = Archive()
+        ..addFile(ArchiveFile.string('plugin.json',
+            _executableThemeManifestJson(minAppVersion: minimum)))
+        ..addFile(ArchiveFile.string('theme.json', _fullThemeJson()))
+        ..addFile(ArchiveFile.string('ui/index.html', '<html></html>'))
+        ..addFile(ArchiveFile.string('ui/theme.css', 'body {}'))
+        ..addFile(ArchiveFile.string('ui/theme.js', 'document.title="sample";'))
+        ..addFile(ArchiveFile.bytes('ui/logo.png', _pngBytes));
+      final bytes = Uint8List.fromList(ZipEncoder().encodeBytes(archive));
+      if (minimum == '4.9.0') {
+        expect(service.validatePackage(bytes).manifest.minAppVersion, minimum);
+      } else {
+        expect(
+            () => service.validatePackage(bytes),
+            throwsA(isA<PluginMarketException>().having(
+                (error) => error.message, 'message', contains('4.9.0'))));
+      }
+    }
+  });
+
+  test('schema 1 full theme rejects missing and invalid declared assets', () {
+    for (final archive in <Archive>[
+      Archive()
+        ..addFile(ArchiveFile.string('plugin.json',
+            _executableThemeManifestJson(minAppVersion: '4.9.0')))
+        ..addFile(ArchiveFile.string('theme.json', _fullThemeJson()))
+        ..addFile(ArchiveFile.string('ui/index.html', '<html></html>'))
+        ..addFile(ArchiveFile.string('ui/theme.css', 'body {}')),
+      Archive()
+        ..addFile(ArchiveFile.string('plugin.json',
+            _executableThemeManifestJson(minAppVersion: '4.9.0')))
+        ..addFile(ArchiveFile.string('theme.json', _fullThemeJson()))
+        ..addFile(ArchiveFile.string('ui/index.html', '<html></html>'))
+        ..addFile(ArchiveFile.bytes('ui/theme.css', <int>[0xff, 0xfe]))
+        ..addFile(ArchiveFile.string('ui/theme.js', 'document.title="sample";'))
+        ..addFile(ArchiveFile.bytes('ui/logo.png', _pngBytes)),
+    ]) {
+      expect(
+        () => service.validatePackage(
+          Uint8List.fromList(ZipEncoder().encodeBytes(archive)),
+        ),
+        throwsA(isA<PluginMarketException>()),
+      );
+    }
+  });
+
   test('executable theme rejects undeclared archive files', () {
     final archive = Archive()
       ..addFile(
@@ -294,14 +452,15 @@ Uint8List _executableThemeZip() {
   return Uint8List.fromList(ZipEncoder().encodeBytes(archive));
 }
 
-String _executableThemeManifestJson() => jsonEncode(<String, dynamic>{
+String _executableThemeManifestJson({String minAppVersion = '4.5.0'}) =>
+    jsonEncode(<String, dynamic>{
       'format': 'whale-plugin/1',
       'kind': 'theme',
       'id': 'test-exec-theme',
       'name': '测试可执行主题',
       'author': 'Codex',
       'version': '1.0.0',
-      'minAppVersion': '4.5.0',
+      'minAppVersion': minAppVersion,
       'description': '测试可执行主题。',
       'entry': 'theme.json',
       'runtime': 'theme-runtime',
@@ -340,6 +499,23 @@ String _executableThemeJson() => jsonEncode(<String, dynamic>{
             'script': 'ui/dashboard.js',
             'mode': 'replace',
           },
+        ],
+      },
+    });
+
+String _fullThemeJson() => jsonEncode(<String, dynamic>{
+      'schema': 1,
+      'id': 'test-exec-theme',
+      'name': 'Full HTML Theme',
+      'ui': <String, dynamic>{
+        'layout': 'full',
+        'engine': 'html',
+        'entry': 'ui/index.html',
+        'fallback': 'native',
+        'assets': <String>[
+          'ui/theme.css',
+          'ui/theme.js',
+          'ui/logo.png',
         ],
       },
     });

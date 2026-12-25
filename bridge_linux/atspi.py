@@ -488,6 +488,7 @@ class AtspiWechat:
     def __init__(self, desktop: Any = None, *, control=None):
         self._desktop_override = desktop
         self.control = control
+        self._auxiliary_applications = ()
 
     def _desktop(self):
         if self._desktop_override is not None:
@@ -506,14 +507,21 @@ class AtspiWechat:
         except Exception as exc:
             raise AtspiBridgeError("accessibility_unavailable", f"AT-SPI 桌面不可用：{type(exc).__name__}") from exc
         matches = []
+        auxiliary = []
         for index in range(count):
             try:
                 app = desktop.get_child_at_index(index)
             except Exception:
                 continue
             label = _name(app).casefold()
+            # WeChat's embedded browser registers its own WeChatAppEx AT-SPI
+            # application; it is not another desktop client.
+            if label in {"wechatappex.bin", "wechatappex"}:
+                auxiliary.append(app)
+                continue
             if "wechat" in label or "微信" in label or "weixin" in label:
                 matches.append(app)
+        self._auxiliary_applications = tuple(auxiliary)
         if not matches:
             raise AtspiBridgeError("application_missing", "AT-SPI 找不到已登录的 Linux 微信主窗口")
         if len(matches) > 1:
@@ -522,6 +530,35 @@ class AtspiWechat:
 
     def nodes(self, expected_chat: str = "") -> UiNodes:
         return inspect_wechat_tree(self.find_application(), expected_chat)
+
+    def release_notice_status(self) -> dict[str, Any]:
+        """Inspect only positively identified version-note popups; never press Escape."""
+        application = self.find_application()
+        from .login import _visible
+
+        hits = []
+        signatures = ("更新说明", "版本说明", "新功能介绍", "release notes", "what's new")
+        for app in (application, *self._auxiliary_applications):
+            for item in _walk(app):
+                if item.role not in {"frame", "window", "dialog", "alert"} or not item.name.strip():
+                    continue
+                title = item.name.strip().casefold()
+                if any(signature in title for signature in signatures):
+                    hits.append(item)
+        if len(hits) > 1:
+            return {"status": "ambiguous", "dismissed": False}
+        if not hits:
+            return {"status": "absent", "dismissed": False}
+        notice = hits[0]
+        descendants = list(_walk(notice.node))
+        close = [item for item in descendants if item.role == "push button"
+                 and item.name.strip().casefold() in {"关闭", "close"}
+                 and _visible(item.node) and _inside(_bounds(item.node), _bounds(notice.node))]
+        if len(close) != 1:
+            return {"status": "unrecognized", "dismissed": False}
+        # Recognition is read-only. A safe, atomic dismiss needs an observed
+        # real notice and component-specific close verification before wiring a writer.
+        return {"status": "recognized", "dismissed": False}
 
     def inspect(self, expected_chat: str = "") -> dict:
         try:

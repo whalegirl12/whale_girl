@@ -10,6 +10,7 @@ import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/data/config/launcher_ui_config.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/widgets/launcher_widgets.dart';
+import 'package:whale_launcher/ui/widgets/launcher_markdown.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
 import 'package:whale_launcher/ui/pages/diagnostics_page.dart';
 import 'package:whale_launcher/ui/pages/reminders_page.dart';
@@ -32,7 +33,7 @@ class _SwitchController extends LauncherAppController {
   bool get bridgeOwned => true;
 
   @override
-  Future<void> restartBridge() async {}
+  Future<void> restartBridge({bool strict = false}) async {}
 }
 
 Widget themed(Widget child) => LauncherTheme(
@@ -97,7 +98,9 @@ void main() {
                 'bridge': {
                   'online': true,
                   'accountOk': verified,
-                  'account': current
+                  'account': current,
+                  // 真实桥接心跳同时带目录 ID 与昵称；账号卡必须按目录 ID 匹配。
+                  'accountNick': '鲸鲸 $current'
                 }
               }
             ]
@@ -115,7 +118,11 @@ void main() {
           },
         _ => throw StateError('unexpected ${req.url.path}'),
       };
-      return http.Response(jsonEncode({'ok': true, ...data}), 200);
+      // 心跳里的 accountNick 含中文；http.Response(String) 默认按 Latin1
+      // 编码响应体，会直接抛 ArgumentError。真实接口是 UTF-8 JSON，这里同样用字节。
+      return http.Response.bytes(
+          utf8.encode(jsonEncode({'ok': true, ...data})), 200,
+          headers: const {'content-type': 'application/json; charset=utf-8'});
     }));
     final c = LauncherAppController(
         platform: LauncherPlatform(Directory.systemTemp.path), api: api);
@@ -269,7 +276,12 @@ void main() {
       }
       final result = {
         'ok': true,
-        'bridge': {'online': true, 'account': live, 'accountOk': true},
+        'bridge': {
+          'online': true,
+          'account': live,
+          'accountOk': true,
+          'accountNick': '鲸鲸 $live'
+        },
         'config': {
           'wechat': {'account': bound}
         },
@@ -280,7 +292,8 @@ void main() {
             {'account': id, 'nick': 'User $id', 'active': id == bound}
         ]
       };
-      return http.Response(jsonEncode(result), 200);
+      return http.Response.bytes(utf8.encode(jsonEncode(result)), 200,
+          headers: const {'content-type': 'application/json; charset=utf-8'});
     }));
     final c = _SwitchController(
         platform: LauncherPlatform(Directory.systemTemp.path), api: api);
@@ -386,6 +399,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(patches.last['pat.replyChance'], 0);
+
+    await tester.ensureVisible(find.text('文字发送方式'));
+    await tester.tap(find.text('自动：后台优先，失败回前台'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('仅前台：传统前台发送').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('保存兼容选项'));
+    await tester.tap(find.text('保存兼容选项'));
+    await tester.pumpAndSettle();
+    expect(patches.last['wechat.bgSend.enabled'], false);
+    expect(patches.last['wechat.backgroundSend'], false);
+    expect(patches.last['wechat.bgSend.fallbackToForeground'], false);
   });
 
   testWidgets('update dialog hides the full notes until expanded',
@@ -396,13 +421,18 @@ void main() {
     addTearDown(c.dispose);
     await tester.pumpWidget(themed(UpdateDialog(
         controller: c,
-        request:
-            Future.value(const LauncherUpdate('4.4.1', 1, '简短说明', '完整说明')))));
+        request: Future.value(const LauncherUpdate(
+                '4.4.1', 1, '- 简短说明\n- 支持 **Markdown**', '### 修复\n\n- 完整说明')
+            .evaluate('4.4.0', 0)))));
     await tester.pumpAndSettle();
     expect(find.text('简短说明'), findsOneWidget);
+    expect(find.byType(LauncherMarkdown), findsOneWidget);
+    expect(find.text('- 简短说明'), findsNothing);
+    expect(find.text('### 修复'), findsNothing);
     expect(find.text('完整说明'), findsNothing);
     await tester.tap(find.text('详细更新'));
     await tester.pumpAndSettle();
+    expect(find.text('修复'), findsOneWidget);
     expect(find.text('完整说明'), findsOneWidget);
     await tester.tap(find.text('收起详情'));
     await tester.pumpAndSettle();
@@ -487,6 +517,24 @@ void main() {
     expect(await tester.runAsync(() => AutoSaveForm.flushAll()), isTrue);
     expect(saves, 1);
     expect(key.currentState!.hasPendingChanges, isFalse);
+  });
+
+  testWidgets('disposing a form flushes the last edit before navigation',
+      (tester) async {
+    var saves = 0;
+    await tester.pumpWidget(themed(AutoSaveForm(
+      save: () async {
+        saves++;
+      },
+      child: Builder(
+          builder: (context) => LauncherButton('编辑', onPressed: () {
+                AutoSaveForm.of(context)?.changed();
+              })),
+    )));
+    await tester.tap(find.text('编辑'));
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(saves, 1);
   });
 
   testWidgets(

@@ -6,7 +6,7 @@
 
 - 项目名称：**鲸鲸 / Whale Girl**
 - 版权：Copyright (c) 2026 鲸鲸 / Whale Girl contributors
-- 项目地址：<https://github.com/Banan1cee/whale_girl>
+- 项目地址：<https://github.com/whalegirl12/whale_girl>
 - 许可：**GNU Affero General Public License v3.0 only（AGPL-3.0-only，OSI 认可的开源许可证）**
 
 **共同作者（按首次贡献排序，共同持有本项目著作权）**：
@@ -27,7 +27,7 @@
 
 分享本项目或其修改版本时，请保留 [LICENSE](../LICENSE)、本 `NOTICE.md` 和版权声明，并在 README、关于页、应用内致谢或其它合理位置注明：
 
-> 基于鲸鲸 / Whale Girl（作者 @Banan1cee、@xmuzhou、@Muzi0336，https://github.com/Banan1cee/whale_girl）修改
+> 基于鲸鲸 / Whale Girl（作者 @Banan1cee、@xmuzhou、@Muzi0336，https://github.com/whalegirl12/whale_girl）修改
 
 同时请标明你做了哪些修改。AGPL-3.0 还要求：分发修改版、或让用户通过网络使用修改版时，必须提供完整对应的源代码。
 
@@ -52,13 +52,63 @@
 
 | 组件 | 位置 | 许可证 / 说明 |
 | --- | --- | --- |
-| wechatauto-replica 1.3.0.10 | `vendor/wechatauto/` | Apache-2.0；许可证原文见 `vendor/wechatauto/dist-info/licenses/LICENSE` |
+| wechatauto-replica 1.3.0.13 | `vendor/wechatauto/` | Apache-2.0；许可证原文见 `vendor/wechatauto/dist-info/licenses/LICENSE` |
 | wxauto | 上游项目 | Apache-2.0；`wechatauto-replica` 的 4.x 复刻来源 |
 | VB-CABLE | 安装包内的官方安装程序 | VB-Audio Donationware；按官方条款使用 |
 | Noto Sans SC | `website/fonts/` | SIL Open Font License 1.1；许可证见该目录 |
+| FFmpeg 9.1 | Windows 为 `runtime/ffmpeg/bin/ffmpeg.exe`，Unix 为 `runtime/ffmpeg/bin/ffmpeg` | LGPL-2.1-or-later；许可证原文见 `docs/licenses/FFmpeg-LGPL-2.1.txt` |
 | Node.js / Python / Flutter 运行时 | `runtime/`、`launcher_runtime/`、安装包 | 各自项目的许可证；随安装包按原条款分发 |
 
 如果你再分发本项目，请同时保留上述第三方组件的许可证和版权声明。
+
+### FFmpeg 9.1
+
+- 官方源码：<https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz>
+- 源码长度：`12,557,532` 字节
+- 源码 SHA-256：`1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`
+- 许可：GNU Lesser General Public License version 2.1 or later（LGPL-2.1-or-later）
+- 完整许可文本：`docs/licenses/FFmpeg-LGPL-2.1.txt`，来自上述官方源码包中的 `COPYING.LGPLv2.1`
+
+Windows x64 由 Ubuntu 上的 MinGW-w64 交叉编译，Linux、Docker 和 macOS 在目标平台原生编译。所有构建均使用未修改的官方源码，将 FFmpeg 库静态链接到独立程序中，使用系统运行库。只处理本地 HEVC 文件的首帧，输出 JPEG。未启用 GPL、version3、nonfree 或外部编解码库。
+
+共用参数见 `scripts/ffmpeg/prepare.sh`。
+
+```text
+--enable-static
+--disable-shared
+--disable-gpl
+--disable-version3
+--disable-nonfree
+--disable-autodetect
+--disable-x86asm
+--disable-everything
+--disable-network
+--disable-avdevice
+--disable-doc
+--disable-debug
+--disable-ffplay
+--disable-ffprobe
+--enable-ffmpeg
+--enable-protocol=file
+--enable-demuxer=hevc
+--enable-parser=hevc
+--enable-decoder=hevc
+--enable-encoder=mjpeg
+--enable-muxer=image2
+--enable-swscale
+--enable-filter=scale,format
+```
+
+Windows 额外使用以下参数，链接后剥离符号。
+
+```text
+--target-os=mingw32
+--arch=x86_64
+--cross-prefix=x86_64-w64-mingw32-
+--extra-ldflags=-static
+```
+
+`ffmpeg` 命令行程序会自动选择部分基础滤镜和 `swresample`。Linux 和 Docker 的语音时长检测另用发行版提供的 `ffprobe`，由系统软件包管理。
 
 ## 4. 共同作者与许可一致性
 
@@ -77,7 +127,7 @@ AGPL-3.0 允许商业使用，不需要额外交费。但如果你分发修改�
 
 如果你需要不受 AGPL 源码开放义务约束的闭源商业授权，可以联系维护者另行协商；这不是 AGPL 的要求，也不影响任何人依据 AGPL 继续使用本项目。
 
-联系方式：<https://github.com/Banan1cee/whale_girl/issues>
+联系方式：<https://github.com/whalegirl12/whale_girl/issues>
 
 请勿在公开 Issue 中发送 API Key、聊天记录或其他敏感信息。
 
@@ -92,7 +142,7 @@ Developers (attribution parties, in order of first contribution):
   @xmuzhou    周政    2117286908@qq.com    https://github.com/xmuzhou
   @Muzi0336           265007223+Muzi0336@users.noreply.github.com  https://github.com/Muzi0336
 
-Project: https://github.com/Banan1cee/whale_girl
+Project: https://github.com/whalegirl12/whale_girl
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU Affero General Public License as published by the Free
@@ -124,7 +174,7 @@ GNU Affero General Public License v3.0 only（AGPL-3.0-only）许可。
 --------------------------------
 在保留 AGPL 要求的版权与许可声明之外，分享修改版本时，请在 README、关于页、
 应用内致谢或其它合理位置注明：
-“基于鲸鲸 / Whale Girl（作者 @Banan1cee，https://github.com/Banan1cee/whale_girl）修改”
+“基于鲸鲸 / Whale Girl（作者 @Banan1cee，https://github.com/whalegirl12/whale_girl）修改”
 并标明你做了哪些修改。具体署名与第三方清单见 docs/NOTICE.md。
 
 完整法律条款

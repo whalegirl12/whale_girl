@@ -246,12 +246,12 @@ class DiaryService {
         : session.platform !== 'wechat' || session.chatType !== 'private') continue;
       const wxid = canonical ? canonical[3] : chatId;
       if (!wxid || /@chatroom$/i.test(wxid) || /^(filehelper|unknown)$/i.test(wxid)) continue;
-      let hit = matchMaster(cfg, { platform: 'wechat', senderId: wxid, senderName: session.title || '' });
+      let hit = matchMaster(cfg, { platform: 'wechat', senderId: wxid, senderName: session.title || '' }, this.contacts || null);
       let rank = hit.reason === 'wxid' ? 2 : (hit.isMaster ? 1 : 0);
       if (!rank) {
         for (const m of Array.isArray(session.messages) ? session.messages : []) {
           if (m.role !== 'user') continue;
-          const h = matchMaster(cfg, { platform: 'wechat', senderId: m.uid, senderName: m.name });
+          const h = matchMaster(cfg, { platform: 'wechat', senderId: m.uid, senderName: m.name }, this.contacts || null);
           if (h.isMaster) {
             hit = h;
             rank = h.reason === 'wxid' ? 2 : 1;

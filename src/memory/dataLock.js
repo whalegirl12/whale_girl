@@ -265,14 +265,19 @@ function recoverStale(dataDir, observed) {
 }
 
 function makeHandle(dataDir, owner) {
-  let released = false;
+  let released = null;
   const releaseSync = () => {
-    if (released) return;
-    released = true;
+    if (released) return released;
     const read = readAt(lockFile(dataDir));
-    // 只删自己 token 的锁：万一锁被别的进程替换，绝不误删。
-    if (read.state === 'owner' && read.owner.token === owner.token) {
-      try { fs.unlinkSync(lockFile(dataDir)); } catch { /* 已不存在 */ }
+    if (read.state === 'absent') return (released = { status: 'absent' });
+    if (read.state !== 'owner') return { status: 'read_failed', reason: read.reason };
+    if (read.owner.token !== owner.token) return { status: 'owner_changed' };
+    try {
+      fs.unlinkSync(lockFile(dataDir));
+      return (released = { status: 'deleted' });
+    } catch (err) {
+      if (err.code === 'ENOENT') return (released = { status: 'absent' });
+      return { status: 'delete_failed', error: err };
     }
   };
   return {

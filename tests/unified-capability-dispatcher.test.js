@@ -4,6 +4,30 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { UnifiedCapabilityDispatcher } = require('../src/services/unifiedCapabilityDispatcher');
 
+test('closeAndDrain rejects new host work and waits for an active handler', async () => {
+  let release;
+  let started;
+  const startedGate = new Promise(resolve => { started = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  const dispatcher = new UnifiedCapabilityDispatcher({ plugins: { installed: () => [] } });
+  dispatcher.defineHost('reminders.pendingFor@1', async () => {
+    started();
+    await gate;
+    return {};
+  });
+  const call = dispatcher.invokeHost('reminders.pendingFor@1', {});
+  await startedGate;
+  let drained = false;
+  const closing = dispatcher.closeAndDrain().then(() => { drained = true; });
+  await assert.rejects(dispatcher.invokeHost('reminders.pendingFor@1', {}), { code: 'capability_shutdown' });
+  await Promise.resolve();
+  assert.equal(drained, false);
+  release();
+  assert.deepEqual(await call, {});
+  await closing;
+  assert.equal(drained, true);
+});
+
 const plugin = (id, provides, extra = {}) => ({
   id, packageHash: id.padEnd(64, '0').slice(0, 64), epoch: 'epoch-' + id, settings: {},
   provides, calls: [], executionTimeoutMs: 30000, ...extra,

@@ -9,7 +9,7 @@ import time
 
 
 STAGES = ('starting', 'foreground', 'timeline', 'camera', 'menu', 'image_dialog', 'file_field', 'file_path', 'file_open', 'image_selected',
-          'editor', 'image_preview', 'draft', 'submit', 'submitted')
+          'editor', 'image_preview', 'draft', 'foreground_returned', 'submit', 'submitted')
 
 
 def bootstrap_paths():
@@ -160,7 +160,7 @@ def run_worker(payload, allowed, log, *, spawn=subprocess.Popen, timeout=90):
         process.stdout.close()
 
 
-def publish_isolated(runtime, query, allowed, log):
+def publish_isolated(runtime, query, allowed, log, *, background=False):
     import win32gui
     import win32process
     from moments import collect
@@ -174,7 +174,7 @@ def publish_isolated(runtime, query, allowed, log):
         return 'failed', 'account_not_verified'
     started = time.time()
     status, error = run_worker({'account': {'hwnd': hwnd, 'pid': pid, 'verified': True},
-                                'query': query}, allowed, log)
+                                'query': query, 'background': background}, allowed, log)
     if status == 'unconfirmed' and error in ('', 'submit_not_observed'):
         for _ in range(3):
             time.sleep(1)
@@ -213,6 +213,12 @@ def worker_main(input_stream, protocol):
         auto.InitializeUIAutomationInCurrentThread()
         import uia_compat
         uia_compat.apply()
+        if payload.get('background'):
+            from moments_background import publish_existing
+            status, error = publish_existing(payload['account'], payload['query'], gate,
+                                            lambda stage: emit({'event': 'stage', 'stage': stage}))
+            emit({'event': 'result', 'status': status, 'error': error})
+            return
         from wechatauto import WeChat, WeChatGUI
         from window_activation import install as install_safe_activation
         install_safe_activation()

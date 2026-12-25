@@ -59,6 +59,10 @@ include(flutter/generated_plugins.cmake)
 
 # Reuse the Windows SDK headers across the WebView plugin's C++ sources.
 if(MSVC AND TARGET flutter_inappwebview_windows_plugin AND COMMAND target_precompile_headers)
+  # WIL level 3 embeds absolute header paths, including the builder's home
+  # directory. Keep line numbers in release diagnostics without those paths.
+  target_compile_definitions(flutter_inappwebview_windows_plugin PRIVATE
+    "$<$<CONFIG:Release>:RESULT_DIAGNOSTICS_LEVEL=2>")
   # Build the plugin in batches to avoid repeatedly parsing its WebView2 and
   # Flutter headers. Keep the rest of the bundle on normal translation units.
   set_target_properties(flutter_inappwebview_windows_plugin PROPERTIES

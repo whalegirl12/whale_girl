@@ -13,7 +13,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { estimate, dialogueBudget, PRICING } = require('../src/services/budget');
+const {
+  estimate, dialogueBudget, PRICING, pricingFor, costOf, BILLING_TIME_ZONE,
+} = require('../src/services/budget');
 const { buildBudget } = require('../src/memory/budget');
 const { estimatePrompt } = require('../src/memory/tokens');
 const { loadConfig } = require('../src/infra/config');
@@ -130,3 +132,74 @@ test('GET /api/budget/estimate：真实 HTTP 上支持 dialogueBudget 覆盖', a
   }
 });
 
+// 与 src/pipeline/usage.js:42-49 完全相同的账单路径：pricingFor 不传时区（默认北京时间）+ costOf。
+// 直接复用这两个纯函数，避免预算口径测试依赖 usage 记录器的内部装配。
+function usageCostAt(at, provider, model, promptTokens, cacheHitTokens, completionTokens) {
+  const pricing = pricingFor(provider, model, new Date(at));
+  return pricing
+    ? {
+      cny: costOf(pricing.price, promptTokens, cacheHitTokens, completionTokens),
+      band: pricing.band,
+      model: pricing.model,
+    }
+    : { cny: null, band: null, model: model || null };
+}
+
+test('计费峰谷固定按账单时区（北京时间）：显示时区与旧 timeZone 参数都不改变 band/金额', () => {
+  const config = defaults();
+  config.env = { ...(config.env || {}), timezone: 'America/New_York', autoDetect: false };
+  // 2026-11-03 周二：02:00Z = 北京 10:00 高峰（纽约周一 21:00 谷时）；15:00Z = 北京 23:00 谷时（纽约 10:00 高峰）。
+  const cases = [
+    [new Date('2026-11-03T02:00:00Z'), 'peak'],
+    [new Date('2026-11-03T15:00:00Z'), 'idle'],
+  ];
+  for (const [now, expectedBand] of cases) {
+    const usage = usageCostAt(now.getTime(), 'deepseek', 'deepseek-flash', 0, 0, 0);
+    const p = pricingFor('deepseek', 'deepseek-flash', now);
+    assert.equal(BILLING_TIME_ZONE, 'Asia/Shanghai');
+    assert.equal(p.band, expectedBand);
+    const r = estimate(config, {
+      provider: 'deepseek', model: 'deepseek-flash', now, outputTokens: 100,
+      // 旧调用方/显示时区即使误传，也不能改变账单时段。
+      timeZone: 'America/New_York',
+    });
+    assert.equal(r.band, p.band, `${now.toISOString()} 预算估算必须与 usage 同 band`);
+    assert.equal(r.band, usage.band);
+    const expected = costOf(p.price, r.cache.promptTokens, r.cache.hitTokens, r.outputTokens);
+    assert.ok(Math.abs(r.cost[r.band].cached - expected) < 1e-12, '预算金额必须取当前 band 的价目表');
+  }
+});
+
+test('GET /api/budget/estimate：固定 now + 纽约显示时区时，与 usage 的 band/金额一致', async (t) => {
+  const fixed = new Date('2026-11-03T02:00:00Z'); // 北京周二 10:00 高峰；纽约周一 21:00 谷时
+  t.mock.timers.enable({ apis: ['Date'], now: fixed.getTime() });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-budget-tz-'));
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
+    watchConfig: false,
+    server: { port: 0, openBrowser: false },
+    env: { timezone: 'America/New_York', autoDetect: false },
+  }));
+  const app = await startServer({ root: dir, env: { WHALE_LOG_FILE: '' }, port: 0, host: '127.0.0.1', openBrowser: false });
+  try {
+    assert.equal(app.runtime.config.env.timezone, 'America/New_York');
+    const res = await fetch(app.url + '/api/budget/estimate?dialogueBudget=5500&outputTokens=100');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.outputTokens, 100);
+    assert.equal(body.band, 'peak', '北京周二 10:00 是高峰，不能因为显示时区是纽约就算成谷时');
+
+    const usage = usageCostAt(
+      fixed.getTime(), 'deepseek', 'deepseek-flash',
+      body.cache.promptTokens, body.cache.hitTokens, body.outputTokens,
+    );
+    assert.equal(usage.band, body.band, '预算页当前时段必须与 lastUsage.cost.band 一致');
+    assert.equal(usage.model, body.pricing.model);
+    assert.equal(usage.cny, body.cost[body.band].cached, '同样 token 数下 usage 金额应等于预算估算同档金额');
+    // 兼容旧字段：两档参照金额仍在，且高峰比谷时贵
+    assert.ok(body.cost.peak.cached > body.cost.idle.cached);
+  } finally {
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
+  }
+});

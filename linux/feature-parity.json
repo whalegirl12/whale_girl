@@ -15,7 +15,7 @@
     { "id": "persona", "required": true, "linux": "implemented", "code": "implemented" },
     { "id": "plugins", "required": true, "linux": "backend-only", "code": "certification-required" },
     { "id": "stickers", "required": true, "linux": "backend-only", "code": "certification-required" },
-    { "id": "moments", "required": true, "linux": "backend-only", "code": "backend-only" },
+    { "id": "moments", "required": true, "linux": "backend-only", "code": "certification-required" },
     { "id": "voice", "required": true, "linux": "backend-only", "code": "certification-required" },
     { "id": "reminders", "required": true, "linux": "backend-only", "code": "certification-required" },
     { "id": "diagnostics", "required": true, "linux": "implemented", "code": "implemented" },

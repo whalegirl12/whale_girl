@@ -12,7 +12,9 @@ function setup(t, options) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-plugin-v5-'));
   const root = path.join(dataDir, 'plugins');
   fs.mkdirSync(root);
-  const runtime = new UnifiedPluginRuntime({ dataDir, ...options });
+  // 夹具清单默认声明 appEpoch: 2（正式版）；运行时代次必须与夹具一致，
+  // 需要验证旧代次行为的用例通过 options 显式覆盖 appEpoch。
+  const runtime = new UnifiedPluginRuntime({ dataDir, appEpoch: 2, ...options });
   t.after(async () => {
     await runtime.stop();
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -300,6 +302,42 @@ test('manifest version ranges, UTF-8 entry, and saved settings must validate bef
   install('bad-settings', echo, { settingsSchema, grantFields: { settings: { level: '2' } } });
   install('bad-utf8', Buffer.from([0xc3, 0x28]));
   assert.deepEqual(runtime.installed().map(flow => flow.id), ['valid']);
+});
+
+test('runtime read() enforces the current appVersion and appEpoch like validateManifest', t => {
+  const { validateManifest } = require('../src/services/pluginProtocol');
+  const { runtime, root, install } = setup(t, { appVersion: '4.9.0', appEpoch: 1 });
+  const base = { appEpoch: 1, minAppVersion: '4.1.5' };
+  install('baseline', echo, base);
+  install('min-too-high', echo, { ...base, minAppVersion: '99.0.0' });
+  install('max-too-low', echo, { ...base, maxAppVersion: '4.2.0' });
+  install('epoch-two-only', echo, { ...base, appCompatibility: [{ appEpoch: 2, minAppVersion: '1.0.0' }] });
+  install('epoch-one-range-miss', echo, {
+    ...base, appCompatibility: [{ appEpoch: 1, minAppVersion: '4.1.5', maxAppVersion: '4.2.0' }],
+  });
+  install('range-hit', echo, {
+    ...base, appCompatibility: [{ appEpoch: 1, minAppVersion: '4.8.0', maxAppVersion: '4.9.0' }],
+  });
+  assert.deepEqual(runtime.installed().map(flow => flow.id), ['baseline', 'range-hit']);
+  const check = id => validateManifest(fs.readFileSync(path.join(root, id, 'plugin.json')),
+    { appVersion: '4.9.0', appEpoch: 1 });
+  for (const id of ['baseline', 'range-hit']) assert.equal(check(id).id, id);
+  for (const id of ['min-too-high', 'max-too-low', 'epoch-two-only', 'epoch-one-range-miss']) {
+    assert.equal(runtime.read(id), null, `${id} must be rejected by runtime read()`);
+    assert.throws(() => check(id), /app_version_incompatible/);
+  }
+
+  // 第二个运行时显式切到 epoch 2：只声明 epoch 2 的清单应被接受，旧代次清单被拒绝。
+  const newer = setup(t, { appVersion: '4.9.0', appEpoch: 2 });
+  newer.install('epoch-two-only', echo, {
+    appEpoch: 2, minAppVersion: '1.0.0', appCompatibility: [{ appEpoch: 2, minAppVersion: '1.0.0' }],
+  });
+  newer.install('epoch-one-default', echo, { appEpoch: 1, minAppVersion: '4.1.5' });
+  assert.deepEqual(newer.runtime.installed().map(flow => flow.id), ['epoch-two-only']);
+
+  const defaults = new UnifiedPluginRuntime({ dataDir: path.join(os.tmpdir(), 'whale-plugin-defaults-unused') });
+  assert.equal(defaults.appVersion, require('../package.json').version);
+  assert.equal(defaults.appEpoch, 1);
 });
 
 test('changing settings invalidates the old revision even without rotating the epoch', async t => {

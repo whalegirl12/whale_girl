@@ -13,11 +13,13 @@ const Set<String> _getPaths = <String>{
   '/api/config',
   '/api/settings',
   '/api/wechat/accounts',
+  '/api/wechat/contacts',
   '/api/reminders',
   '/api/diary',
   '/api/moments/settings',
   '/api/moments/publish-settings',
   '/api/moments/latest',
+  '/api/moments/comments/snapshot',
   '/api/stickers/status',
 };
 
@@ -39,6 +41,11 @@ const Set<String> _postPaths = <String>{
   '/api/moments/publish-test',
   '/api/moments/read',
   '/api/moments/action',
+  '/api/moments/comments/settings',
+  '/api/moments/comments/check',
+  '/api/moments/comments/generate',
+  '/api/moments/comments/reply',
+  '/api/moments/comments/ignore',
   '/api/stickers/upload',
   '/api/stickers/test',
   '/api/stickers/category',
@@ -205,7 +212,24 @@ Future<Map<String, dynamic>> handlePhoneKernelRequest(
   if (pathOnly == '/api/stickers/image') {
     return _handleImageRequest(api, payload);
   }
-  if (payload.containsKey('query')) {
+  var target = rawPath;
+  if (pathOnly == '/api/wechat/contacts') {
+    final query = payload['query'];
+    if (method != 'GET' ||
+        queryIndex >= 0 ||
+        query is! Map ||
+        query.length != 2 ||
+        query['type'] != 'user' ||
+        query['q'] is! String) {
+      return _failure('invalid_request', '联系人筛选条件无效。');
+    }
+    final q = query['q'] as String;
+    if (q.length > 80 || _controlChars.hasMatch(q)) {
+      return _failure('invalid_request', '联系人搜索内容无效。');
+    }
+    target = Uri(path: pathOnly, queryParameters: {'q': q, 'type': 'user'})
+        .toString();
+  } else if (payload.containsKey('query')) {
     return _failure('invalid_request', '这个内核操作不允许。');
   }
 
@@ -228,7 +252,7 @@ Future<Map<String, dynamic>> handlePhoneKernelRequest(
       return _failure('invalid_request', '这个内核操作不允许。');
     }
     try {
-      final result = await api.get(rawPath, timeoutSeconds: 4);
+      final result = await api.get(target, timeoutSeconds: 4);
       if (!result.ok) {
         return _failure('rejected', result.error ?? '鲸鲸内核拒绝了请求。');
       }

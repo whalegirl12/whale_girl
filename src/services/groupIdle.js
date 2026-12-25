@@ -50,7 +50,7 @@ class GroupIdle {
     const config=this.runtime.config, cfg=settings(config);
     if(this.broken || !cfg.enabled || !cfg.groups.includes(snapshot.chat)) return false;
     const contact=this.runtime.contacts?.get(snapshot.chat);
-    if(sendDenial(config,{chatId:snapshot.chat,isGroup:true,names:[contact?.name,contact?.remark]})) return false;
+    if(sendDenial(config,{chatId:snapshot.chat,isGroup:true,names:[contact?.name,contact?.remark]},this.runtime.contacts||null)) return false;
     const state=this.state[snapshot.chat] || {};
     if(now-snapshot.lastMessageAt < cfg.silenceMinutes*60000) return false;
     if(Number(state.handledHumanAt)>=snapshot.lastHumanAt) return false;

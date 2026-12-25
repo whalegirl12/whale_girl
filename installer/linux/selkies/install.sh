@@ -17,8 +17,13 @@ fi
 
 install -d -m 0755 /etc/whale-girl
 install -d -m 0755 "$INSTALL_ROOT/installer/linux/selkies"
-install -m 0755 "$SOURCE_ROOT/installer/linux/selkies/start.sh" \
-  "$INSTALL_ROOT/installer/linux/selkies/start.sh"
+SOURCE_START="$SOURCE_ROOT/installer/linux/selkies/start.sh"
+INSTALLED_START="$INSTALL_ROOT/installer/linux/selkies/start.sh"
+if [ "$SOURCE_START" -ef "$INSTALLED_START" ]; then
+  chmod 0755 "$INSTALLED_START"
+else
+  install -m 0755 "$SOURCE_START" "$INSTALLED_START"
+fi
 
 # The same supervisor must own streaming to share PrivateTmp, X11 and D-Bus.
 install -d -m 0755 /etc/systemd/system/whale-girl.service.d

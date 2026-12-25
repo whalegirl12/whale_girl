@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>潮汐工作台</title>
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <template id="whale-topbar" style="background:#081410;color:#EFFBF6">
+      <span data-slot="logo" style="background:#75E0C1;color:#081410;border-radius:10px"></span>
+      <span data-slot="brand">潮汐工作台</span>
+      <span data-slot="version" style="background:#16362E"></span>
+      <button data-slot="status" style="background:#16362E;border-radius:16px"></button>
+      <button data-slot="announcement"></button>
+      <button data-slot="settings"></button>
+      <button data-slot="restart" style="background:#16362E;border-radius:12px">重启</button>
+      <button data-slot="power" style="background:#75E0C1;color:#081410;border-radius:16px">启动</button>
+      <button data-slot="stop" style="background:#AC3041;color:#FFFFFF;border-radius:16px">停止</button>
+    </template>
+    <main class="layout ocean-shell">
+      <aside class="rail">
+        <img class="mark" src="whale.svg" alt="鲸鲸">
+        <nav class="rail-nav" aria-label="工作台导航">
+          <button data-theme-page="status">概览</button><button data-theme-page="persona">人设</button>
+          <button data-theme-page="reminders">提醒</button><button data-theme-page="bridge">桥接</button>
+          <button data-theme-page="settings">偏好</button><button data-theme-page="stickers">表情</button><button data-theme-page="voice">语音</button>
+          <button data-theme-page="moments">朋友圈</button><button data-theme-page="diagnostics">诊断</button>
+          <button data-page="settings">全部设置</button><button data-theme-page="plugins">已安装</button><button data-page="plugins">插件市场</button><button data-page="themes">主题</button>
+        </nav>
+        <span class="rail-label">TIDE / 01</span>
+      </aside>
+      <section class="content">
+        <header>
+          <p class="eyebrow">WHALE GIRL · DESKTOP</p>
+          <span class="pill"><i></i><span id="runtime-label">正在连接</span></span>
+        </header>
+        <div class="hero" data-theme-section="status">
+          <h1>让每次对话，<br><em>都有回响。</em></h1>
+          <p class="copy">在这里查看连接状态、选择人设，或从左侧进入提醒和其他设置。</p>
+          <div class="actions">
+            <button id="open-settings" class="primary">打开原生设置 <span aria-hidden="true">↗</span></button>
+            <span id="app-version" class="version">等待鲸鲸 SDK…</span>
+          </div>
+        </div>
+        <section class="business" aria-label="工作台操作">
+          <article data-theme-section="status bridge"><h2>连接状态</h2><p id="connection-state">正在读取连接状态…</p><div class="runtime-actions"><button id="start-runtime">启动内核</button><button id="stop-runtime">停止内核</button></div><p class="hint">启动与停止会由宿主确认。</p></article>
+          <article data-theme-section="status persona"><h2>人设预设</h2><label for="persona-list">选择预设</label><select id="persona-list"></select><button id="select-persona" disabled>应用人设</button></article>
+          <article data-theme-section="status settings"><h2>主题偏好</h2><label class="motion-toggle"><input id="disable-motion" type="checkbox"> 关闭海洋动画</label></article>
+        </section>
+        <p id="notice" role="status" aria-live="polite">正在连接宿主…</p>
+        <section id="theme-settings-panels" class="settings-panels" data-theme-section="voice moments persona reminders" aria-label="常用业务设置">
+<article data-theme-section="voice"><h2>语音设置</h2><button data-page="voice">全部语音设置</button>
+<label for="voice-enabled">启用语音</label><input id="voice-enabled" type="checkbox">
+<label for="voice-probability">发送概率（0～100）</label><input id="voice-probability" type="number">
+<label for="voice-timeout">合成超时（5～90秒）</label><input id="voice-timeout" type="number">
+<label for="voice-speed">语速（0.5～2，仅火山引擎）</label><input id="voice-speed" type="number">
+<div class="actions"><button id="save-voice" disabled>保存设置</button><button id="reload-voice">重新读取</button></div><p id="voice-result" role="status" aria-live="polite">等待主题激活…</p></article>
+<article data-theme-section="moments"><h2>朋友圈发表设置</h2><button data-page="moments">全部朋友圈设置</button>
+<label for="moments-featureEnabled">启用朋友圈功能</label><input id="moments-featureEnabled" type="checkbox">
+<label for="moments-enabled">启用定时发表（须同时启用总开关）</label><input id="moments-enabled" type="checkbox">
+<label for="moments-withImage">使用配图</label><input id="moments-withImage" type="checkbox">
+<label for="moments-interval">发表间隔（小时）</label><input id="moments-interval" type="number">
+<label for="moments-maxPerDay">每日上限</label><input id="moments-maxPerDay" type="number">
+<div class="actions"><button id="save-moments" disabled>保存设置</button><button id="reload-moments">重新读取</button></div><p id="moments-result" role="status" aria-live="polite">等待主题激活…</p></article>
+<article data-theme-section="persona"><h2>人设编辑</h2>
+<label for="persona-name">名称</label><input id="persona-name" type="text">
+<label for="persona-job">职业</label><input id="persona-job" type="text">
+<label for="persona-personality">性格</label><textarea id="persona-personality" rows="3"></textarea>
+<div class="actions"><button id="save-persona" disabled>保存设置</button><button id="reload-persona">重新读取</button></div><p id="persona-result" role="status" aria-live="polite">等待主题激活…</p></article>
+<article data-theme-section="reminders"><h2>提醒规则</h2>
+<label for="rules-enabled">启用提醒</label><input id="rules-enabled" type="checkbox">
+<label for="rules-maxPerDay">每日上限（0为不限）</label><input id="rules-maxPerDay" type="number">
+<label for="rules-quietAfterMinutes">静默间隔（分钟）</label><input id="rules-quietAfterMinutes" type="number">
+<div class="actions"><button id="save-rules" disabled>保存设置</button><button id="reload-rules">重新读取</button></div><p id="rules-result" role="status" aria-live="polite">等待主题激活…</p></article>
+</section>
+<section id="business-tools" class="business-tools" data-theme-section="stickers diagnostics plugins" aria-labelledby="business-heading">
+          <div class="section-heading"><h2 id="business-heading">资源与诊断</h2><button id="refresh-business">刷新摘要</button></div>
+          <div class="business-grid">
+            <article data-theme-section="stickers"><h3>表情包</h3><p id="sticker-summary">等待主题激活…</p><ul id="sticker-items"></ul><button id="rescan-stickers" disabled>重新扫描表情包</button></article>
+            <article data-theme-section="diagnostics"><h3>诊断摘要</h3><p id="diagnostic-summary">等待主题激活…</p></article>
+            <article data-theme-section="plugins"><h3>已安装插件</h3><p id="plugin-summary">等待主题激活…</p><ul id="installed-plugins"></ul></article>
+          </div>
+          <p id="business-notice" role="status" aria-live="polite">重新扫描需要宿主确认。</p>
+        </section>
+<section data-theme-section="reminders" class="reminder-panel" aria-labelledby="reminder-heading">
+  <h2 id="reminder-heading">提醒管理</h2>
+  <p>提醒将由鲸鲸发送给指定会话，创建与取消都需要宿主确认。</p>
+  <label for="reminder-chat">会话 ID</label><input id="reminder-chat" maxlength="120" required>
+  <label for="reminder-text">提醒内容</label><input id="reminder-text" maxlength="200" required>
+  <label for="reminder-at">发送时间</label><input id="reminder-at" type="datetime-local" required>
+  <label for="reminder-type">会话类型</label><select id="reminder-type"><option value="private">私聊</option><option value="group">群聊</option></select>
+  <div class="actions"><button id="create-reminder">创建提醒</button><button id="refresh-reminders">刷新列表</button></div>
+  <p id="reminder-notice" role="status" aria-live="polite">等待主题激活…</p><ul id="reminder-list"></ul>
+</section>
+        <footer><span>潮汐工作台</span><span>WHALE GIRL</span></footer>
+      </section>
+    </main>
+  </body>
+</html>

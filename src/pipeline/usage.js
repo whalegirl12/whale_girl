@@ -110,15 +110,21 @@ function createUsage({ memoryBudget, budgetPricing }) {
     return acc;
   },
 
-  /** 从 seq 水位之后的所有模型调用累加出这一轮的 usage */
-  usageSince(mark, purpose = 'chat') {
+  /**
+   * 从 seq 水位之后累加出这一轮的 usage。
+   * 传入 requestId 时只认同一轮的调用（并发会话/后台调用不会串账）；
+   * 不传时保留旧的 seq + purpose 口径，兼容没有请求身份的旧事件与后台调用。
+   */
+  usageSince(mark, purpose = 'chat', requestId) {
     const acc = this._newUsage();
     const events = this.llm && Array.isArray(this.llm.usageEvents) ? this.llm.usageEvents : [];
     const floor = Number(mark) || 0;
+    const tagged = requestId !== undefined && requestId !== null && requestId !== '';
     for (const usage of events) {
       if (Number(usage.seq) <= floor) continue;
       // 只统计本轮主回复；后台摘要 / episode / 另一个会话不能算进用户这一轮。
       if (purpose && usage.purpose && usage.purpose !== purpose) continue;
+      if (tagged && usage.requestId !== requestId) continue;
       this._addUsage(acc, usage);
     }
     return acc;

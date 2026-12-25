@@ -146,7 +146,7 @@ test('chat.received：基础检查后 observe 一次；魔咒/静音/重复/无 
 
     await bot.handle({
       ...msg('test-spell'), platform: 'wechat', chatId: 'wxid_test_master', chatType: 'private',
-      senderId: 'wxid_test_master', senderName: 'Master',
+      senderId: 'wxid_test_master', senderName: 'Master', contentSource: 'text',
     });
     assert.equal(count(), 2, '魔咒命令不 observe');
   } finally { cleanup(); }

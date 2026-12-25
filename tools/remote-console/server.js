@@ -10,6 +10,11 @@ const { linuxControl } = require('./linux-adapter');
 const { createDesktopProxy, sameSite } = require('./desktop-proxy');
 const consoleInstance = createHash('sha256').update(path.resolve(__dirname).toUpperCase()).digest('hex');
 
+// 手机远程控制台是「手机 →（Tailscale/HTTPS）→ 电脑上的控制台 → 本机内核」：
+// 直连内核对固定走回环，不提供远程内核地址，也不发送 x-bot-token
+// （allowRemote + x-bot-token 只面向外部网关/第三方 API，见 docs/GATEWAY.md）。
+const KERNEL_LOOPBACK_HOST = '127.0.0.1';
+
 function consoleListenHost(value = process.env.WHALE_CONSOLE_HOST) {
   return value === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1';
 }
@@ -304,7 +309,7 @@ function project(status, presets, persona, features) {
 
 function createConsole({ token, whalePort = 8787, controlLauncher = launcherControl, managedOffline = false,
   discoverWhalePort = false, pairingExpiresAt = 0, linuxRuntime = process.env.WHALE_LINUX_RUNTIME === '1',
-  desktopPassword, kernelViaLauncher = false }) {
+  desktopPassword, linuxText = process.env.WHALE_MOMENTS_TEXT === '1', kernelViaLauncher = false }) {
   if (!/^[a-f0-9]{48}$/.test(token)) throw new Error('Invalid console pairing key');
   if (!Number.isInteger(whalePort) || whalePort < 1 || whalePort > 65535) throw new Error('Invalid Whale Girl port');
   const expected = Buffer.from('Bearer ' + token);
@@ -338,13 +343,13 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     throw fail(409, fallback?.error || '启动器无法处理离线设置。');
   }
 
-  async function whale(url, payload) {
+  async function whale(url, payload, query) {
     if (kernelViaLauncher) {
       let result;
       try {
         result = await controlLauncher('kernel-request', payload
           ? { method: 'POST', path: url, body: payload }
-          : { method: 'GET', path: url });
+          : { method: 'GET', path: url, ...(query ? { query } : {}) });
       } catch (error) {
         throw fail(503, cleanText(error?.message, 200) || '无法连接电脑上的鲸鲸启动器，请确认它已打开。');
       }
@@ -385,7 +390,8 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     const signal = AbortSignal.timeout(payload ? (url === '/api/wechat/accounts/refresh' ? 32000 : 25000) : 3500);
     let response, result;
     try {
-      response = await fetch('http://127.0.0.1:' + kernelPort() + url, {
+      const queryString = query ? '?' + new URLSearchParams(query) : '';
+      response = await fetch('http://' + KERNEL_LOOPBACK_HOST + ':' + kernelPort() + url + queryString, {
         method: payload ? 'POST' : 'GET',
         headers: payload ? { 'Content-Type': 'application/json' } : undefined,
         body: payload ? JSON.stringify(payload) : undefined,
@@ -405,6 +411,18 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       throw fail(503, '无法读取鲸鲸内核状态，请在电脑端检查内核或端口设置。');
     }
     if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        // 直连分支只从本机回环发请求，正常不会缺 x-bot-token；仍被拒绝时
+        // 把内核给出的原因（远程闸、仅本机接口等）透出来，别让手机端只看到无解的 502。
+        let detail = '';
+        try {
+          const failure = await response.json();
+          detail = cleanText(failure && failure.error, 160);
+        } catch { /* 响应体不是 JSON：退回固定提示 */ }
+        throw fail(502, (payload ? '鲸鲸拒绝了这项操作。' : '鲸鲸内核拒绝了这次读取。')
+          + (detail || '远程控制台只通过本机回环（' + KERNEL_LOOPBACK_HOST
+            + '）访问鲸鲸内核，不支持直连远程内核或缺少内核鉴权。'));
+      }
       throw fail(502, payload
         ? '鲸鲸拒绝了这项操作。请在电脑端查看详情。'
         : '鲸鲸内核状态接口返回错误（HTTP ' + response.status + '）。请在电脑端检查内核或端口设置。');
@@ -504,7 +522,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     }
     const query = new URLSearchParams({ emotion, name });
     const signal = AbortSignal.timeout(8000);
-    const image = await fetch('http://127.0.0.1:' + kernelPort() + '/api/stickers/image?' + query,
+    const image = await fetch('http://' + KERNEL_LOOPBACK_HOST + ':' + kernelPort() + '/api/stickers/image?' + query,
       { redirect: 'error', signal }).catch(() => null);
     const type = image?.headers.get('content-type');
     if (!image?.ok || !['image/gif', 'image/png', 'image/jpeg', 'image/webp'].includes(type)) {
@@ -532,6 +550,22 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
   }
 
   async function momentsReport() {
+    if (linuxRuntime && linuxText) {
+      const [policy, latest, publish, status] = await Promise.all([whale('/api/moments/settings'),
+        whale('/api/moments/latest').catch(() => null), whale('/api/moments/publish-settings'),
+        whale('/api/status').catch(() => null)]);
+      const bridge = status?.gateways?.find(g => g.platform === 'wechat')?.bridge;
+      return { title: '朋友圈', rows: [], moments: {
+        available: true, nativeFeed: true, readAvailable: true, interactionAvailable: true,
+        publishAvailable: true, automationAvailable: true,
+        online: bridge?.online === true && bridge.accountOk === true && bridge.uia === true,
+        featureEnabled: publish.featureEnabled === true, scheduled: publish.enabled === true,
+        withImage: publish.withImage === true, latest: momentItems(latest?.snapshot?.items),
+        autoLike: policy.autoLike === true, hours: count(policy.autoReadEveryHours) ?? 0,
+        likeLimit: count(policy.autoLikeMaxPerDay) ?? 0, interval: publish.interval, publishLimit: count(publish.maxPerDay) ?? 1,
+        status: cleanText(publish.status, 60), preview: cleanText(publish.preview, 1200),
+      } };
+    }
     if (linuxRuntime) {
       return { title: '朋友圈', rows: [], moments: {
         available: false,
@@ -847,7 +881,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         const { autoLike, hours, limit } = body || {};
         if (typeof autoLike !== 'boolean' || !Number.isInteger(hours) || hours < 0 || hours > 24 ||
             !Number.isInteger(limit) || limit < 0 || limit > 20) throw fail(400, '自动读取或点赞参数无效。');
-        if (linuxRuntime && (autoLike || hours > 0)) {
+        if (linuxRuntime && !linuxText && (autoLike || hours > 0)) {
           throw fail(409, 'Linux 管理页不能开启朋友圈自动读取或点赞。');
         }
         await whale('/api/moments/settings', { autoLike, autoReadEveryHours: hours, autoLikeMaxPerDay: limit });
@@ -855,7 +889,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       }
       case 'moments-publish-toggle':
         if (typeof body?.enabled !== 'boolean') throw fail(400, '开关状态无效。');
-        if (linuxRuntime && body.enabled) {
+        if (linuxRuntime && !linuxText && body.enabled) {
           throw fail(409, 'Linux 管理页不能开启朋友圈发表。');
         }
         await whale('/api/moments/publish-settings', { featureEnabled: body.enabled });
@@ -865,7 +899,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         if (typeof featureEnabled !== 'boolean' || typeof enabled !== 'boolean' || typeof withImage !== 'boolean' ||
             !Number.isFinite(interval) || interval <= 0 || !Number.isSafeInteger(maxPerDay) || maxPerDay < 0 ||
             (enabled && (!featureEnabled || confirm !== true))) throw fail(400, '请确认定时发表设置。');
-        if (linuxRuntime && (featureEnabled || enabled)) {
+        if (linuxRuntime && !linuxText && (withImage || featureEnabled || enabled)) {
           throw fail(409, 'Linux 管理页不能开启朋友圈发表或定时任务。');
         }
         await whale('/api/moments/publish-settings', { featureEnabled, enabled, withImage, interval, maxPerDay });
@@ -873,20 +907,20 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       }
       case 'moments-publish-now':
         if (body?.confirm !== true || typeof body.withImage !== 'boolean') throw fail(400, '请确认立即发表。');
-        if (linuxRuntime) throw fail(409, 'Linux 原生朋友圈立即发表尚未认证，已拒绝任务。');
+        if (linuxRuntime && !linuxText) throw fail(409, 'Linux 当前仅可发表文字。');
         await whale('/api/moments/publish-test', { confirm: true, withImage: body.withImage });
         return { message: '已提交发表任务，请刷新状态查看结果。' };
       case 'moments-open-pictures':
         if (linuxRuntime) throw fail(409, 'Linux 管理页不能在电脑上打开朋友圈图片目录。');
         return launcherFeature(action, body);
       case 'read-moments': {
-        if (linuxRuntime) throw fail(409, 'Linux 原生朋友圈读取尚未认证，已拒绝任务。');
+        if (linuxRuntime && !linuxText) throw fail(409, 'Linux 原生朋友圈读取尚未认证，已拒绝任务。');
         const result = await whale('/api/moments/read', { limit: 20, keyword: cleanText(body?.keyword, 100),
           username: cleanText(body?.username, 120), own: body?.own === true, account: await currentWechatAccount() });
         return { id: result.id, message: '已请求读取朋友圈。' };
       }
       case 'moments-action': {
-        if (linuxRuntime) throw fail(409, 'Linux 原生朋友圈互动尚未认证，已拒绝任务。');
+        if (linuxRuntime && !linuxText) throw fail(409, 'Linux 原生朋友圈互动尚未认证，已拒绝任务。');
         const operation = body?.operation;
         const publisher = cleanText(body?.publisher, 120).trim(), keyword = cleanText(body?.keyword, 100).trim();
         const content = cleanText(body?.content, 1000), replyTo = cleanText(body?.replyTo, 120);
@@ -992,6 +1026,58 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
         };
       default: throw fail(400, '未知操作。');
     }
+  }
+
+  async function momentsComments(req) {
+    const { action, account, revision, settings: nextSettings, id, content, q } = await parseBody(req, 32768);
+    const accountId = cleanText(account, 120);
+    if (action === 'snapshot') {
+      return whale('/api/moments/comments/snapshot');
+    }
+    if (action === 'contacts') {
+      if (!accountId) throw fail(400, '请先选择有效的微信账号。');
+      const snapshot = await whale('/api/moments/comments/snapshot');
+      if (snapshot.account !== accountId) throw fail(409, '当前微信账号已变化，请刷新评论助手。');
+      const query = typeof q === 'string' ? q.trim().slice(0, 80) : '';
+      const result = await whale('/api/wechat/contacts', undefined, { q: query, type: 'user' });
+      return { items: items(result.items, 300).map(item => ({
+        id: cleanText(item.wxid, 120), name: cleanText(item.remark || item.name || item.wxid, 120),
+      })).filter(item => item.id) };
+    }
+    if (!accountId) throw fail(400, '请先选择有效的微信账号。');
+    const snapshot = await whale('/api/moments/comments/snapshot');
+    if (snapshot.account !== accountId) throw fail(409, '当前微信账号已变化，请刷新评论助手。');
+    if (action === 'settings') {
+      if (!Number.isSafeInteger(revision) || !nextSettings || typeof nextSettings !== 'object' || Array.isArray(nextSettings)) {
+        throw fail(400, '评论助手设置或版本号无效。');
+      }
+      await whale('/api/moments/comments/settings', { account: accountId, revision, settings: nextSettings });
+      return { ok: true };
+    }
+    if (action === 'check') {
+      await whale('/api/moments/comments/check', { account: accountId });
+      return { ok: true };
+    }
+    if (!['generate', 'reply', 'ignore'].includes(action) || !stickerField(id, 160)) {
+      throw fail(400, '评论助手操作或评论编号无效。');
+    }
+    if (action === 'reply') {
+      // 未确认的发送结果不能再次发送，避免重复回复同一条朋友圈评论。
+      const item = [...items(snapshot.pending, 200), ...items(snapshot.history, 200)].find(entry => entry?.id === id);
+      if (item?.status === 'uncertain') throw fail(409, '这条回复结果待核实，请先刷新记录并手动忽略。');
+      if (typeof content !== 'string' || !content.trim() || content.length > 1000) throw fail(400, '请输入有效的回复内容。');
+    }
+    const payload = { account: accountId, id };
+    if (action === 'generate') {
+      if (typeof content === 'string') payload.content = content.slice(0, 1000);
+      await whale('/api/moments/comments/generate', payload);
+    } else if (action === 'reply') {
+      payload.content = content.trim();
+      await whale('/api/moments/comments/reply', payload);
+    } else {
+      await whale('/api/moments/comments/ignore', payload);
+    }
+    return { ok: true };
   }
 
   async function identity(req) {
@@ -1119,6 +1205,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     const isControl = req.method === 'POST' && url === '/console/control';
     const isPage = req.method === 'POST' && url === '/console/page';
     const isPageCommand = req.method === 'POST' && url === '/console/page-command';
+    const isMomentsComments = req.method === 'POST' && url === '/console/moments-comments';
     // 主机端点同样属于配对 Key 之后的能力，必须先登记再进鉴权白名单，否则会先落到 404。
     const isHost = req.method === 'GET' && url === '/console/host';
     const isHostCommand = req.method === 'POST' && url === '/console/host-command';
@@ -1130,7 +1217,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
     const isDesktopSession = req.method === 'POST' && url === '/console/desktop/session';
     const isPersona = req.method === 'POST' && url === '/console/persona';
     const isSetting = req.method === 'POST' && url === '/console/setting';
-    if (!(isDashboard || isEditor || isDiagnosis || isControl || isPage || isPageCommand || isIdentity ||
+    if (!(isDashboard || isEditor || isDiagnosis || isControl || isPage || isPageCommand || isMomentsComments || isIdentity ||
         isModelSettings || isPairingCheck || isPersona || isSetting || isStickerImage || isStickerUpload ||
         isHost || isHostCommand || isDesktopSession)) {
       req.resume();
@@ -1154,6 +1241,7 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
       if (isEditor) return json(res, 200, await editor());
       if (isPage) return json(res, 200, await pageReport((await parseBody(req)).page));
       if (isPageCommand) return json(res, 200, await pageCommand(req));
+      if (isMomentsComments) return json(res, 200, await momentsComments(req));
       if (isHost) return json(res, 200, await hostReport());
       if (isHostCommand) return json(res, 200, await hostCommand(req));
       if (isStickerUpload) return json(res, 200, await uploadSticker(req));

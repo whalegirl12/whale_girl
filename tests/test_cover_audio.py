@@ -40,6 +40,34 @@ def wav(seconds=1, sample=0x20):
 
 
 class CoverAudioTests(unittest.TestCase):
+    def test_cover_worker_receives_install_root_and_task_path(self):
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "source.wav"
+            source.write_bytes(wav())
+            digest = hashlib.sha256(source.read_bytes()).hexdigest()
+            calls = []
+            class Process:
+                def __init__(self, args, **kwargs):
+                    self.args = args
+                    calls.append(args)
+                    self.path = args[-1]
+                    Path(self.path + ".wav").write_bytes(source.read_bytes())
+                    Path(self.path + ".ready").write_text("ready")
+                def poll(self):
+                    if Path(self.path + ".go").exists():
+                        Path(self.path + ".result").write_text('{"Status":"sent_unconfirmed"}')
+                        return 0
+                    return None
+                def wait(self, timeout=None): return 0
+            trusted = cover.configured_root({'cover': {'dataRoot': root}})
+            with patch.object(cover.subprocess, "Popen", Process) as start:
+                self.assertTrue(cover.deliver(root, "a" * 32, trusted, "source.wav", digest,
+                                              source.stat().st_size, 1,
+                                              lambda: "fixture-chat", lambda *args: None))
+            args = calls[0]
+            self.assertEqual(args[-2], root)
+            self.assertEqual(Path(args[-1]).parent, Path(root).resolve() / "data" / "voice-send-jobs")
+            self.assertTrue(args[-1].endswith(".json"))
     def test_configured_root_only_reads_host_config_cover_data_root(self):
         with tempfile.TemporaryDirectory() as root:
             trusted = cover.configured_root({'cover': {'dataRoot': root}})

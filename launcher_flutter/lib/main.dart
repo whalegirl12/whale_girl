@@ -6,13 +6,15 @@ import 'package:window_manager/window_manager.dart';
 
 import 'app/launcher_controller.dart';
 import 'app/launcher_theme.dart';
+import 'app/theme/theme_startup_guard.dart';
 import 'app/window_geometry.dart';
+import 'data/config/launcher_ui_config.dart';
 import 'data/theme/launcher_theme_package.dart';
 import 'platform/launcher_platform.dart';
 import 'ui/shell/launcher_shell.dart';
 import 'ui/tokens/launcher_tokens.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   final runningInTest = Platform.environment.containsKey('FLUTTER_TEST');
   if (!runningInTest &&
@@ -42,8 +44,18 @@ Future<void> main() async {
   }
   final root = await LauncherPlatform.findRoot();
   final platform = LauncherPlatform(root);
-  final controller = LauncherAppController(platform: platform);
-  await controller.initialize();
+  final startupGuard = ThemeStartupGuard(platform.dataDirectory);
+  final safeMode =
+      ThemeStartupGuard.explicitlyRequested(arguments, Platform.environment) ||
+          startupGuard.needsRecovery;
+  final controller = LauncherAppController(
+    platform: platform,
+    themeStartupGuard: startupGuard,
+  );
+  await controller.initialize(skipThirdPartyThemes: safeMode);
+  if (safeMode) {
+    controller.statusText = '主题安全模式：已跳过第三方主题，可在原生页面重新应用主题';
+  }
   final requestedPage = Platform.environment['WHALE_LAUNCHER_PAGE'];
   if (requestedPage != null) {
     for (final page in LauncherPage.values) {
@@ -65,49 +77,61 @@ class LauncherApp extends StatelessWidget {
     return AnimatedBuilder(
       animation: controller,
       builder: (context, _) {
-        final colors = controller.config.isDark
-            ? LauncherColors.dark()
-            : LauncherColors.light();
+        final package = controller.activeTheme;
+        // 内置偏好留在配置文件里，主题包从独立的基础色板开始绘制。
+        final appearance = package == null
+            ? controller.config
+            : LauncherUiConfig(
+                theme:
+                    (package.colors['background']?.computeLuminance() ?? 0) < .5
+                        ? 'dark'
+                        : 'light',
+                backdropBlur: 0,
+                surfaceOpacity: 1,
+                monet: false,
+                textHalo: false,
+              );
+        final colors =
+            appearance.isDark ? LauncherColors.dark() : LauncherColors.light();
         final merged = colors.copyWith(
           accent: launcherColorFromHex(
-            controller.config.accentColor,
+            appearance.accentColor,
             fallback: colors.accent,
           ),
           text: launcherColorFromHex(
-            controller.config.textColor,
+            appearance.textColor,
             fallback: colors.text,
           ),
           backdropTint: launcherColorFromHex(
-            controller.config.tintColor,
+            appearance.tintColor,
             fallback: colors.backdropTint.withValues(
-              alpha: controller.config.backdropOpacity,
+              alpha: appearance.backdropOpacity,
             ),
           ),
           cardBg: colors.cardBg.withValues(
-            alpha: controller.config.surfaceOpacity,
+            alpha: appearance.surfaceOpacity,
           ),
           ghostBg: colors.ghostBg.withValues(
-            alpha: controller.config.surfaceOpacity,
+            alpha: appearance.surfaceOpacity,
           ),
           fieldBg: colors.fieldBg.withValues(
-            alpha: controller.config.surfaceOpacity,
+            alpha: appearance.surfaceOpacity,
           ),
           popupBg: colors.popupBg.withValues(
             alpha: 1,
           ),
           surface3: colors.surface3.withValues(
-            alpha: controller.config.surfaceOpacity,
+            alpha: appearance.surfaceOpacity,
           ),
         );
-        final tokens = controller.activeTheme == null
+        final tokens = package == null
             ? const LauncherChromeTokens()
-            : LauncherChromeTokens.fromPackage(controller.activeTheme!);
-        final themed = controller.activeTheme == null
-            ? merged
-            : applyThemePackage(merged, controller.activeTheme!);
+            : LauncherChromeTokens.fromPackage(package);
+        final themed =
+            package == null ? merged : applyThemePackage(merged, package);
         return LauncherTheme(
           colors: themed,
-          config: controller.config,
+          config: appearance,
           tokens: tokens,
           child: MaterialApp(
             title: '鲸鲸',

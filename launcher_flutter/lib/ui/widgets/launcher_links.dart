@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'launcher_markdown.dart';
 import 'launcher_widgets.dart';
 
 Future<void> openLauncherLink(BuildContext context, String url) async {
@@ -38,7 +39,7 @@ Future<void> showLauncherFeed(BuildContext context,
                 builder: (_, snapshot) {
                   if (snapshot.hasError) return const Small('获取失败，请检查网络后重试。');
                   if (!snapshot.hasData) return const Small('正在获取，请稍候…');
-                  return SelectableText(snapshot.requireData);
+                  return LauncherMarkdown(data: snapshot.requireData);
                 }),
           ));
 }

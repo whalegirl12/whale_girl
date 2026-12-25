@@ -121,26 +121,52 @@ test('--dry-run 不写盘', () => {
   });
 });
 
-test('--seed-local 写进本机缓存供启动器预览，--clear-local 清掉', () => {
+test('--seed-local 写入 Flutter 的 data/announcements.json，--clear-local 清掉覆盖、远端缓存与已读状态', () => {
   withDir((dir) => {
-    const previous = process.env.LOCALAPPDATA;
-    process.env.LOCALAPPDATA = path.join(dir, 'localappdata');
+    const dataDir = path.join(dir, 'launcher-data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    const remoteCache = path.join(dataDir, 'announcements-cache.json');
+    fs.writeFileSync(remoteCache, '{"old":true}');
+    const stateFile = path.join(dataDir, 'announcements-state.json');
+    fs.writeFileSync(stateFile, '{"read":{"sample":"2026-12-22T00:00:00.000Z"}}');
+
+    assert.equal(main(['--seed-local', SAMPLE, '--data-dir', dataDir], quiet), 0);
+    const override = path.join(dataDir, 'announcements.json');
+    const feed = readFeed(override);
+    assert.ok(feed.manifest_version >= 1000000, '本地预览序号要压过线上');
+    assert.equal(feed.kill, false);
+    assert.deepEqual(validateFeed(feed), []);
+    assert.equal(
+      feed.announcements.length,
+      JSON.parse(fs.readFileSync(SAMPLE, 'utf8')).announcements.length,
+    );
+    assert.equal(
+      fs.existsSync(path.join(dataDir, 'announcements-state.json')),
+      false,
+      'seed-local 清掉已读记录以便本地预览看到弹窗/角标，且不会写入旧状态格式',
+    );
+
+    fs.writeFileSync(stateFile, '{"read":{"sample":"2026-12-22T00:00:00.000Z"}}');
+    assert.equal(main(['--clear-local', '--data-dir', dataDir], quiet), 0);
+    assert.equal(fs.existsSync(override), false);
+    assert.equal(fs.existsSync(remoteCache), false, 'clear-local 也要清掉远端缓存让下次重新拉取');
+    assert.equal(fs.existsSync(stateFile), false, 'clear-local 同时清掉 Flutter 已读状态');
+  });
+});
+
+test('--seed-local 默认使用 WHALE_DATA_HOME 指向的 Flutter 数据目录', () => {
+  withDir((dir) => {
+    const previous = process.env.WHALE_DATA_HOME;
+    process.env.WHALE_DATA_HOME = path.join(dir, 'data-home');
     try {
       assert.equal(main(['--seed-local', SAMPLE], quiet), 0);
-      const stateFile = path.join(process.env.LOCALAPPDATA, 'WhaleGirl', 'announcements-state.json');
-      const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-      assert.ok(state.cache.manifest_version >= 1000000, '本地预览缓存序号要压过线上');
-      assert.deepEqual(state.read, {}, '本地预览默认重置已读');
-      assert.equal(
-        state.cache.announcements.length,
-        JSON.parse(fs.readFileSync(SAMPLE, 'utf8')).announcements.length,
-      );
-
+      const override = path.join(process.env.WHALE_DATA_HOME, 'announcements.json');
+      assert.equal(readFeed(override).manifest_version >= 1000000, true);
       assert.equal(main(['--clear-local'], quiet), 0);
-      assert.equal(fs.existsSync(stateFile), false);
+      assert.equal(fs.existsSync(override), false);
     } finally {
-      if (previous === undefined) delete process.env.LOCALAPPDATA;
-      else process.env.LOCALAPPDATA = previous;
+      if (previous === undefined) delete process.env.WHALE_DATA_HOME;
+      else process.env.WHALE_DATA_HOME = previous;
     }
   });
 });

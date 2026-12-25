@@ -58,6 +58,43 @@ class _JsonSource {
   bool? online;
 }
 
+/// 把 Unix 时间戳转成本机 `yyyy-MM-dd HH:mm`，非法或非正值返回空串。
+///
+/// 朋友圈 `create_time` 是秒，提醒 `dueAt` 是毫秒；两者只在这里做转换，
+/// 避免把 13 位毫秒或 10 位秒当成展示文案。
+String formatLocalDateTime(Object? raw, {bool milliseconds = false}) {
+  final num? value =
+      raw is num ? raw : raw is String ? num.tryParse(raw.trim()) : null;
+  if (value == null || !value.isFinite) return '';
+  final rawMilliseconds = milliseconds ? value.toDouble() : value * 1000;
+  if (!rawMilliseconds.isFinite) return '';
+  final ms = rawMilliseconds.round();
+  // DateTime 的可表示范围是 ±8.64e15 毫秒，越界会抛异常而不是显示「未知」。
+  if (ms <= 0 || ms > 8640000000000000) return '';
+  final date = DateTime.fromMillisecondsSinceEpoch(ms);
+  return '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')} '
+      '${date.hour.toString().padLeft(2, '0')}:'
+      '${date.minute.toString().padLeft(2, '0')}';
+}
+
+/// 朋友圈动态的展示时间：保留旧/替换字段 `time` 的字符串优先，
+/// 否则把内核真实发送的 `create_time`（Unix 秒）转成本机时间。
+String formatMomentsTime(Map<Object?, Object?> item) {
+  final label = item['time'];
+  if (label is String && label.trim().isNotEmpty) return label.trim();
+  return formatLocalDateTime(item['create_time']);
+}
+
+/// 提醒列表的展示时间：旧字段 `time` 字符串优先，
+/// 否则把内核真实发送的 `dueAt`（Unix 毫秒）转成本机时间。
+String formatReminderDueTime(Map<Object?, Object?> item) {
+  final label = item['time'];
+  if (label is String && label.trim().isNotEmpty) return label.trim();
+  return formatLocalDateTime(item['dueAt'], milliseconds: true);
+}
+
 class LauncherRuntimeSnapshot {
   const LauncherRuntimeSnapshot({
     this.nodeUp = false,
@@ -68,6 +105,7 @@ class LauncherRuntimeSnapshot {
     this.bridgeOwned = false,
     this.wechatOnline = false,
     this.verifiedWechatAccount = '',
+    this.verifiedWechatAccountNick = '',
     this.wechatAccountIssue = '',
     this.port = 8787,
     this.kernelPid = 0,
@@ -81,6 +119,9 @@ class LauncherRuntimeSnapshot {
     this.bridgeUia = false,
     this.bridgeListener = false,
     this.bridgeWechatPid = 0,
+    this.wechatWindow = '',
+    this.wechatAccountGuard = false,
+    this.gatewayStats = const <String, int>{},
     this.error = '',
     this.lastUsage,
   });
@@ -92,7 +133,15 @@ class LauncherRuntimeSnapshot {
   final bool bridgeOnline;
   final bool bridgeOwned;
   final bool wechatOnline;
+
+  /// 桥接确认的账号目录 ID（`bridge.account`，例如 `wxid_xxx_abcd`）。
+  ///
+  /// 只用于和 `/api/wechat/accounts` 的 `account/current` 以及切换等待目标比较；
+  /// 不要拿它当昵称展示，展示请用 [verifiedWechatAccountDisplay]。
   final String verifiedWechatAccount;
+
+  /// 桥接确认账号的微信昵称（`bridge.accountNick`，缺失时回退账号目录 ID）。
+  final String verifiedWechatAccountNick;
   final String wechatAccountIssue;
   final int port;
   final int kernelPid;
@@ -106,6 +155,9 @@ class LauncherRuntimeSnapshot {
   final bool bridgeUia;
   final bool bridgeListener;
   final int bridgeWechatPid;
+  final String wechatWindow;
+  final bool wechatAccountGuard;
+  final Map<String, int> gatewayStats;
   final String error;
   final Map<String, dynamic>? lastUsage;
 
@@ -124,6 +176,79 @@ class LauncherRuntimeSnapshot {
       : bridgeOnline
           ? '待确认'
           : '未知';
+
+  /// 状态页展示用账号名：优先昵称；旧 fixture 只给了 [verifiedWechatAccount] 时回退到它。
+  String get verifiedWechatAccountDisplay =>
+      verifiedWechatAccountNick.isNotEmpty
+          ? verifiedWechatAccountNick
+          : verifiedWechatAccount;
+
+  /// 只覆盖调用方明确要改的字段，其余字段原样保留。
+  ///
+  /// 控制器每次刷新状态都会基于接口返回的 [next] 重新组装快照；逐个字段手抄
+  /// 容易在新增字段（如 gatewayStats / wechatWindow / wechatAccountGuard）时
+  /// 悄悄退回默认值，所以统一走 copyWith。
+  LauncherRuntimeSnapshot copyWith({
+    bool? nodeUp,
+    bool? nodeReady,
+    bool? externalNode,
+    bool? ownedNode,
+    bool? bridgeOnline,
+    bool? bridgeOwned,
+    bool? wechatOnline,
+    String? verifiedWechatAccount,
+    String? verifiedWechatAccountNick,
+    String? wechatAccountIssue,
+    int? port,
+    int? kernelPid,
+    int? uptimeSeconds,
+    String? provider,
+    String? model,
+    bool? needsKey,
+    bool? hasKey,
+    bool? mock,
+    int? bridgeLastSeenSeconds,
+    bool? bridgeUia,
+    bool? bridgeListener,
+    int? bridgeWechatPid,
+    String? wechatWindow,
+    bool? wechatAccountGuard,
+    Map<String, int>? gatewayStats,
+    String? error,
+    Map<String, dynamic>? lastUsage,
+  }) {
+    return LauncherRuntimeSnapshot(
+      nodeUp: nodeUp ?? this.nodeUp,
+      nodeReady: nodeReady ?? this.nodeReady,
+      externalNode: externalNode ?? this.externalNode,
+      ownedNode: ownedNode ?? this.ownedNode,
+      bridgeOnline: bridgeOnline ?? this.bridgeOnline,
+      bridgeOwned: bridgeOwned ?? this.bridgeOwned,
+      wechatOnline: wechatOnline ?? this.wechatOnline,
+      verifiedWechatAccount: verifiedWechatAccount ?? this.verifiedWechatAccount,
+      verifiedWechatAccountNick:
+          verifiedWechatAccountNick ?? this.verifiedWechatAccountNick,
+      wechatAccountIssue: wechatAccountIssue ?? this.wechatAccountIssue,
+      port: port ?? this.port,
+      kernelPid: kernelPid ?? this.kernelPid,
+      uptimeSeconds: uptimeSeconds ?? this.uptimeSeconds,
+      provider: provider ?? this.provider,
+      model: model ?? this.model,
+      needsKey: needsKey ?? this.needsKey,
+      hasKey: hasKey ?? this.hasKey,
+      mock: mock ?? this.mock,
+      bridgeLastSeenSeconds:
+          bridgeLastSeenSeconds ?? this.bridgeLastSeenSeconds,
+      bridgeUia: bridgeUia ?? this.bridgeUia,
+      bridgeListener: bridgeListener ?? this.bridgeListener,
+      bridgeWechatPid: bridgeWechatPid ?? this.bridgeWechatPid,
+      wechatWindow: wechatWindow ?? this.wechatWindow,
+      wechatAccountGuard: wechatAccountGuard ?? this.wechatAccountGuard,
+      gatewayStats: gatewayStats ?? this.gatewayStats,
+      error: error ?? this.error,
+      lastUsage: lastUsage ?? this.lastUsage,
+    );
+  }
 
   factory LauncherRuntimeSnapshot.fromJson(
     Map<String, dynamic> json, {
@@ -154,6 +279,10 @@ class LauncherRuntimeSnapshot {
     final bridgeOnline = boolOf(bridge['online'] ?? json['bridgeOnline']);
     // 下线后内核仍保留上次账号。仅在线且通过窗口校验的心跳能确认当前账号。
     final verified = bridgeOnline && boolOf(bridge['accountOk']);
+    // 同一个 bridge 对象里 account 是账号目录 ID、accountNick 是微信昵称：
+    // 账号卡/切换确认按目录 ID 比较，昵称只用于展示，不能混用。
+    final accountId = '${bridge['account'] ?? ''}'.trim();
+    final accountNick = '${bridge['accountNick'] ?? ''}'.trim();
     final legacyOnline = boolOf(json['wechatOnline']) ||
         boolOf(wechat['online']) ||
         boolOf(gateway['online']);
@@ -174,8 +303,9 @@ class LauncherRuntimeSnapshot {
       wechatAccountIssue: bridgeOnline && bridge['accountOk'] == false
           ? '${bridge['accountWhy'] ?? ''}'.trim()
           : '',
-      verifiedWechatAccount:
-          verified ? '${bridge['account'] ?? ''}'.trim() : '',
+      verifiedWechatAccount: verified ? accountId : '',
+      verifiedWechatAccountNick:
+          verified ? (accountNick.isNotEmpty ? accountNick : accountId) : '',
       port: port,
       kernelPid: rawPid > 0 ? rawPid : 0,
       uptimeSeconds: intOf(json['uptimeSec']),
@@ -188,12 +318,46 @@ class LauncherRuntimeSnapshot {
       bridgeUia: boolOf(bridge['uia']),
       bridgeListener: boolOf(bridge['listener']),
       bridgeWechatPid: intOf(bridge['wechatPid']),
+      wechatWindow: '${bridge['window'] ?? ''}',
+      wechatAccountGuard: boolOf(bridge['accountGuard']),
+      gatewayStats: <String, int>{
+        for (final key in const <String>[
+          'received',
+          'replied',
+          'sent',
+          'failed'
+        ])
+          key: intOf(obj(gateway['stats'])[key]),
+      },
       error: '${json['error'] ?? probe['message'] ?? ''}',
     );
   }
 }
 
 class LauncherApi {
+  /// 启动器只和同机内核通信（Windows/macOS 固定 127.0.0.1，Linux 也是回环端口）。
+  /// `server.allowRemote + x-bot-token` 面向外部网关/第三方 API；这里没有远程内核
+  /// 客户端，也不能把内核凭据带进一个不受支持的远程地址，所以在入口直接拒绝。
+  static bool isLoopbackKernelBaseUrl(String baseUrl) {
+    final uri = Uri.tryParse(baseUrl);
+    if (uri == null || uri.scheme.toLowerCase() != 'http' || !uri.hasAuthority) {
+      return false;
+    }
+    final host = uri.host.toLowerCase();
+    return host == '127.0.0.1' || host == 'localhost' || host == '::1';
+  }
+
+  static String _checkedKernelBaseUrl(String baseUrl) {
+    if (!isLoopbackKernelBaseUrl(baseUrl)) {
+      throw ArgumentError.value(
+          baseUrl,
+          'baseUrl',
+          '启动器只支持同机回环内核（http://127.0.0.1、http://localhost 或 http://[::1]）；'
+              '远程访问请使用电脑上的手机远程控制台。');
+    }
+    return baseUrl;
+  }
+
   LauncherApi({
     String baseUrl = 'http://127.0.0.1:8787',
     http.Client? client,
@@ -201,7 +365,7 @@ class LauncherApi {
     this.localWrite,
     this.windowsDataDirectory,
     this.localIpcResolver,
-  })  : _baseUrl = baseUrl,
+  })  : _baseUrl = _checkedKernelBaseUrl(baseUrl),
         _client = client ?? _createClient(baseUrl);
 
   static http.Client _createClient(String baseUrl) {

@@ -21,15 +21,21 @@ const featureActions = new Set(['voice-read', 'voice-toggle', 'voice-save', 'voi
 const privateActions = new Set(['kernel-request']);
 const kernelGetPaths = new Set([
   '/api/status', '/api/features', '/api/persona', '/api/persona/presets', '/api/config', '/api/settings',
-  '/api/wechat/accounts', '/api/reminders', '/api/diary', '/api/moments/settings',
-  '/api/moments/publish-settings', '/api/moments/latest', '/api/stickers/status',
+  '/api/wechat/accounts', '/api/wechat/contacts', '/api/reminders', '/api/diary', '/api/moments/settings',
+  '/api/moments/publish-settings', '/api/moments/latest',
+  '/api/moments/comments/snapshot', '/api/stickers/status',
 ]);
 const kernelPostPaths = new Set([
   '/api/config', '/api/features', '/api/persona', '/api/persona/preset', '/api/persona/preset/save',
   '/api/persona/preset/rename', '/api/persona/preset/delete', '/api/settings',
   '/api/wechat/accounts/refresh', '/api/wechat/account', '/api/reminders/cancel', '/api/diary/generate',
   '/api/moments/settings', '/api/moments/publish-settings', '/api/moments/publish-test',
-  '/api/moments/read', '/api/moments/action', '/api/stickers/upload',
+  '/api/moments/read', '/api/moments/action',
+  '/api/moments/comments/settings',
+  '/api/moments/comments/check',
+  '/api/moments/comments/generate',
+  '/api/moments/comments/reply',
+  '/api/moments/comments/ignore', '/api/stickers/upload',
   '/api/stickers/test', '/api/stickers/category', '/api/stickers/delete', '/api/stickers/import-presets',
 ]);
 const kernelRequestMaxBytes = 8 * 1024 * 1024;
@@ -56,6 +62,13 @@ function allowedKernelRequest(payload) {
       const keys = Object.keys(query);
       if (keys.length !== 2 || !keys.includes('emotion') || !keys.includes('name')) return false;
       return stickerField(query.emotion, 80) && stickerField(query.name, 420);
+    }
+    if (requestPath === '/api/wechat/contacts') {
+      const query = payload.query;
+      if (!query || typeof query !== 'object' || Array.isArray(query)) return false;
+      const keys = Object.keys(query);
+      return keys.length === 2 && keys.includes('q') && keys.includes('type') &&
+        typeof query.q === 'string' && query.q.length <= 80 && !/[\x00-\x1f]/.test(query.q) && query.type === 'user';
     }
     if (Object.prototype.hasOwnProperty.call(payload, 'query')) return false;
     if (kernelGetPaths.has(requestPath)) return true;

@@ -27,6 +27,8 @@ function fixture(t, initial = {}) {
   t.mock.method(location, 'startAutoProbe', () => { events.push('location'); return () => { events.push('stopLocation'); }; });
   const runtime = {
     config, logger: { info() {}, warn() {}, error() {} },
+    // 和 src/app.js 的装配一致：reloadRuntimeConfig 经 runtime.locationProbe 重启地点探测。
+    locationProbe: location,
     store: { replan() { events.push('store'); } },
     stopLocationProbe() { events.push('stopLocation'); },
     momentsPublisher: { reconcile() { events.push('publisher'); } },

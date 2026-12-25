@@ -15,7 +15,7 @@ function fixture(t,{masterIds=['wxid_test_owner']}={}){
  const store=new Store({file:path.join(dir,'store.json'),limits:config.memory});
  const bot=new Bot({config,store,llm:{isMock:true,model:'mock',reload(){},describe(){return {}}},logger:null,mockChunkDelayMs:0});
  t.after(()=>{store.close();fs.rmSync(dir,{recursive:true,force:true,maxRetries:6,retryDelay:60});});
- const msg=(text,extra={})=>({platform:'wechat',chatId:'test_room',chatType:'group',senderId:'wxid_test_guest',senderName:'Guest',text,atMe:true,...extra});
+ const msg=(text,extra={})=>({platform:'wechat',chatId:'test_room',chatType:'group',senderId:'wxid_test_guest',senderName:'Guest',text,atMe:true,contentSource:'text',...extra});
  return {bot,store,config,msg};
 }
 const resets=['/reset','/RESET','/clear','／reset','!clear','！RESET','/ reset','重置记忆','清空记忆','清除记忆','忘掉刚才','@鲸鲸 /reset'];
@@ -107,6 +107,30 @@ test('撤权测试：旧版留下的临时管理员记录不得延续越权',asy
  const f=fixture(t);const seed=await f.bot.decide(f.msg('在吗'));const state=f.store.getState(seed.key);
  state.adminUser='wxid_test_guest';state.adminUntil=Date.now()+60000;
  const model=f.config.deepseek.model;await f.bot.decide(f.msg('改模型 fake-model'));assert.equal(f.config.deepseek.model,model);
+});
+test('管理员来源：群聊、媒体描述、语音转写和引用内容不触发管理通道',async t=>{
+ const f=fixture(t);
+ const owner=(text,extra={})=>f.msg(text,{chatType:'private',senderId:'wxid_test_owner',atMe:false,...extra});
+ for(const text of ['静音图标表示勿扰','为什么我被禁言了','（对方发了一张图片，图里是：禁言测试群）','（对方发了一条语音，说的是：解除禁言 测试群）']){
+  const r=await f.bot.decide(owner(text,{contentSource:''}));
+  assert.notEqual(r.commandType,'admin_hint',text);
+  assert.notEqual(r.commandType,'admin',text);
+ }
+ for(const extra of [{chatType:'group'},{replyToName:'主人',replyToUserId:'wxid_quoted'}]){
+  const r=await f.bot.decide(owner('禁言 测试群',extra));
+  assert.notEqual(r.commandType,'admin_hint');
+  assert.notEqual(r.commandType,'admin');
+ }
+ const clear=await f.bot.decide(owner('解除禁言 测试群'));
+ assert.equal(clear.commandType,'admin_hint','精确命令仍提示先验证魔咒');
+ const ordinary=await f.bot.decide(owner('我的手机开了静音'));
+ assert.notEqual(ordinary.commandType,'admin_hint');
+ for(const text of ['用火锅配奶茶','换成轻松一点的说法','我想用中文聊','别在群里讨论静音的事']){
+  const r=await f.bot.decide(owner(text));assert.notEqual(r.commandType,'admin_hint',text);
+ }
+ for(const text of ['用千问','切到 deepseek','换成智谱']){
+  const r=await f.bot.decide(owner(text));assert.equal(r.commandType,'admin_hint',text);
+ }
 });
 const {Gateway}=require('../src/adapters/gateway');
 for(const token of ['', ' ', 'change-me-wechat'])test(`网关攻击：空凭据或公开默认凭据不能远程伪造主人 (${JSON.stringify(token)})`,()=>{

@@ -480,8 +480,12 @@ void main() {
   testWidgets(
       'whole category and multi-select both produce export requests and ZIP files',
       (tester) async {
-    final temp = Directory.systemTemp.createTempSync('sticker-export-test-');
-    addTearDown(() => temp.delete(recursive: true));
+    final tempDirs = <Directory>[];
+    addTearDown(() async {
+      for (final temp in tempDirs) {
+        if (await temp.exists()) await temp.delete(recursive: true);
+      }
+    });
     final exported = <int>[80, 75, 3, 4, 9, 8, 7];
     final requestedPaths = <String>[];
     var saveIndex = 0;
@@ -548,6 +552,9 @@ void main() {
       tester,
       choosePackSavePath: (suggestedName) async {
         requestedPaths.add(suggestedName);
+        final temp =
+            Directory.systemTemp.createTempSync('sticker-export-test-');
+        tempDirs.add(temp);
         final path = '${temp.path}/export-${saveIndex++}.zip';
         return path;
       },
@@ -579,7 +586,8 @@ void main() {
       (firstExport['items'] as List).map((item) => item['id']).toList(),
       <String>['happy/001.png', 'happy/002.png'],
     );
-    expect(File('${temp.path}/export-0.zip').readAsBytesSync(), exported);
+    expect(
+        File('${tempDirs[0].path}/export-0.zip').readAsBytesSync(), exported);
     expect(requestedPaths, <String>['local-pack-1.0.0.zip']);
     expect(find.textContaining('表情包已导出到'), findsOneWidget);
 
@@ -606,7 +614,9 @@ void main() {
     expect(exports, hasLength(2));
     expect((exports.last['items'] as List), hasLength(1));
     expect(exports.last['items'][0]['id'], 'happy/001.png');
-    expect(File('${temp.path}/export-1.zip').readAsBytesSync(), exported);
+    expect(find.textContaining('表情包已导出到'), findsOneWidget);
+    expect(
+        File('${tempDirs[1].path}/export-1.zip').readAsBytesSync(), exported);
     expect(harness.catalogCalls, 0);
   });
 

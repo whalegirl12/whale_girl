@@ -910,7 +910,7 @@ class ReceiverMixin:
             _guard_text = content
             if media_placeholder or image_ref is not None:
                 _guard_text = '%s#%s:%s' % (content, msg.get('shard') or '', msg.get('local_id'))
-            # 只放行收件箱确认为未投递的同一条消息，普通重复消息仍按原规则拦截。
+            # 仅放行收件箱已确认未提交的同一条消息；普通重复投递仍走去重。
             replay = msg.get('_inbox_ids') and msg.get('_inbox_retries', 0) > 0
             if not replay and G.duplicate_guard(username, sender, _guard_text):
                 G.log('跳过重复消息：', G.safe_name(nickname), '：', G.safe_text(content))
@@ -940,7 +940,8 @@ class ReceiverMixin:
                 G.log('收到拍一拍：', G.safe_name(_pat_source or nickname),
                       '→', G.safe_name(pat_event.get('target') or ''))
             _names = self.self_mention_names(username) if is_group else []
-            mention_text = quote[2] if quote is not None else content
+            # 引文里的 @ 属于上一条消息，只有本次正文能决定收件人。
+            mention_text = quote[2] if is_group and quote is not None else content
             _mention = G.mention.analyze(
                 mention_text, _names, self.display_name(username) if is_group else '')
             addressed = bool(_mention['addressed']) or at_me_pat
@@ -971,7 +972,7 @@ class ReceiverMixin:
                 except Exception as e:
                     G.log('补问题失败：', repr(e))
             _mentioned_names = list(_mention['mentioned_names'])
-            if is_group and not addressed and '@' in content:
+            if is_group and not addressed and '@' in mention_text:
                 # 同一组「@对象」在每个群只提醒一次，避免正常 @ 别人也刷屏。
                 # 这次「@许愿 被跳过」如果留着这条日志，一眼就能看到称呼表不对。
                 G.log_throttled(
@@ -997,8 +998,11 @@ class ReceiverMixin:
                     G.log('引用图片读取：%s' % ('已识别' if description else '未取到或未识别'))
                 content = quote_content_text(quote, description)
             payload = {'chat_id': username, 'chat_type': 'group' if is_group else 'private', 'user_id': sender or 'unknown', 'senderId': sender or 'unknown', 'sender_id': sender or 'unknown', 'senderName': nickname, 'nickname': nickname, 'text': content, 'msg_id': '%s:%s:%s' % (username, msg.get('shard') or '', msg.get('local_id')), 'at_me': addressed, 'mentioned_names': _mentioned_names, 'self_names': _payload_names, 'chat_title': self.display_name(username) if is_group else ''}
+            # 管理命令只能来自微信原始文本；媒体转写、图片说明和引用解析都不可作为命令。
+            payload['content_source'] = 'text' if mtype == '文本' and not _quote_parsed else 'derived'
             if quote is not None:
                 if is_group:
+                    payload['reply_body'] = quote[2]
                     payload['quote_reply_text'] = quote[2]
                 quoted_sender = quote[4]
                 payload['reply_to_user_id'] = quoted_sender
@@ -1015,13 +1019,15 @@ class ReceiverMixin:
                 headers = {'x-whale-bridge': '1'}
                 if self.token:
                     headers['x-bot-token'] = self.token
-                # 模型生成耗时由内核控制，桥接不再用 120 秒读超时截断本轮回复。
+                # 模型生成耗时由内核单轮预算控制（默认 120 秒、最大 600 秒），桥接不用 120 秒截断。
+                # 但读超时必须留一个大于内核上限的硬兜底：内核卡死或被配成「不限」时，
+                # 不能让接收线程无限等待（见 620 秒 = 600 秒上限 + 20 秒余量），且超时后不重发正文。
                 if getattr(self, 'inbox', None) and msg.get('_inbox_ids'):
                     self.inbox.transition(msg['_inbox_ids'], 'sending')
                     msg['_inbox_effect'] = True
                 try:
                     r = G.LOCAL_HTTP.post(self.bot_url, json=payload, headers=headers,
-                                          timeout=(10, None), allow_redirects=False)
+                                          timeout=(10, 620), allow_redirects=False)
                 except Exception as exc:
                     from inbox import definitely_not_submitted
                     if msg.get('_inbox_effect') and definitely_not_submitted(exc):
@@ -1119,10 +1125,12 @@ class ReceiverMixin:
                     voice_options['turn'] = data['voice']
                 if G.voice_reply.choose(voice_config, content, is_group, G.random.random, log=G.log, **voice_options):
                     spoken = '\n'.join((line.strip() for line in bubbles if line.strip()))
-                    if self.send_voice_reply(spoken, target, username, **voice_options):
+                    voice_outcome = {}
+                    if self.send_voice_reply(spoken, target, username, outcome=voice_outcome, **voice_options):
                         if isinstance(data.get('sticker'), dict):
                             self.cancel_reply_sticker(data['sticker'], username)
-                        G.log('[delivery] stage=voice result=handled textFallback=false stickerFallback=false reason=voice_may_have_sent')
+                        G.log('[delivery] stage=voice result=%s textFallback=false stickerFallback=false'
+                              % voice_outcome.get('Status', 'unconfirmed'))
                         return
                     G.log('[voice] stage=delivery result=text_fallback reason=prepare_or_synthesis_failed')
             for line in bubbles:
@@ -1226,8 +1234,8 @@ class ReceiverMixin:
                         inbox.transition(keys, state)
                 except Exception as e:
                     if getattr(self, 'inbox', None):
-                        state = 'uncertain' if msg.get('_inbox_effect') else 'pending'
-                        self.inbox.defer(msg.get('_inbox_ids', []), 'retry' if msg.get('_inbox_retry') else state)
+                        state = 'retry' if msg.get('_inbox_retry') else ('uncertain' if msg.get('_inbox_effect') else 'pending')
+                        self.inbox.defer(msg.get('_inbox_ids', []), state)
                     G.log('处理消息异常：会话=%s 消息id=%s:%s 原因=%r'
                           % (G.safe_id((msg or {}).get('username') or ''),
                              (msg or {}).get('shard') or '',

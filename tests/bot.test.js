@@ -342,7 +342,7 @@ test('魔咒：主人输入才生效，其他人输入无效', async () => {
   assert.doesNotMatch(promptOf(denied), /test-spell/);
   assert.doesNotMatch(JSON.stringify(bot.store.messages(denied.key, 20)), /test-spell/);
 
-  const ok = await bot.decide(privateMsg('test-spell', { platform: 'wechat', senderName: 'Master', senderId: 'wxid_test_master' }));
+  const ok = await bot.decide(privateMsg('test-spell', { platform: 'wechat', contentSource: 'text', senderName: 'Master', senderId: 'wxid_test_master' }));
   assert.equal(ok.action, 'command');
   assert.equal(ok.commandType, 'admin_spell');
   assert.match(ok.text, /管理员魔咒已生效（30 分钟内有效）/);
@@ -355,7 +355,7 @@ test('魔咒：主人输入才生效，其他人输入无效', async () => {
   assert.doesNotMatch(texts, /test-spell/, '魔咒不应留在记忆里');
 
   // 「管理帮助」回同一份命令清单
-  const help = await bot.decide(privateMsg('管理帮助', { platform: 'wechat', senderName: 'Master', senderId: 'wxid_test_master' }));
+  const help = await bot.decide(privateMsg('管理帮助', { platform: 'wechat', contentSource: 'text', senderName: 'Master', senderId: 'wxid_test_master' }));
   assert.equal(help.commandType, 'admin');
   assert.match(help.text, /改名 <新名字>/);
   assert.match(help.text, /禁言 群名/);
@@ -365,7 +365,7 @@ test('魔咒：主人输入才生效，其他人输入无效', async () => {
 
 test('管理员命令：状态 / 演示模式 / 主动接话 / 退出管理', async () => {
   const { bot, config, cleanup } = makeBot();
-  const master = (text) => privateMsg(text, { platform: 'wechat', senderName: 'Master', senderId: 'wxid_test_master' });
+  const master = (text) => privateMsg(text, { platform: 'wechat', contentSource: 'text', senderName: 'Master', senderId: 'wxid_test_master' });
   await bot.decide(master('test-spell'));
 
   const st1 = await bot.decide(master('状态'));
@@ -394,7 +394,7 @@ test('管理员命令：状态 / 演示模式 / 主动接话 / 退出管理', as
 
 test('管理员权限过期会失效，非主人不能用管理命令', async () => {
   const { bot, cleanup } = makeBot();
-  const master = (text) => privateMsg(text, { platform: 'wechat', senderName: 'Master', senderId: 'wxid_test_master' });
+  const master = (text) => privateMsg(text, { platform: 'wechat', contentSource: 'text', senderName: 'Master', senderId: 'wxid_test_master' });
   const ok = await bot.decide(master('test-spell'));
 
   // 同一个聊天里，别人发「状态」不会拿到管理员回复
@@ -412,7 +412,7 @@ test('管理员权限过期会失效，非主人不能用管理命令', async ()
 
 test('管理员可以随时调长度 / 颜文字 / 能力，并写进提示词', async () => {
   const { bot, config, cleanup } = makeBot();
-  const master = (text) => privateMsg(text, { platform: 'wechat', senderName: 'Master', senderId: 'wxid_test_master' });
+  const master = (text) => privateMsg(text, { platform: 'wechat', contentSource: 'text', senderName: 'Master', senderId: 'wxid_test_master' });
   await bot.decide(master('test-spell'));
 
   const len = await bot.decide(master('长度 群聊 30'));
@@ -442,7 +442,7 @@ test('管理员可以随时调长度 / 颜文字 / 能力，并写进提示词',
 
 test('已移除的人设命令不再被识别，也不会提示要魔咒', async () => {
   const { bot, config, cleanup } = makeBot();
-  const master = (text) => privateMsg(text, { platform: 'wechat', senderName: 'Master', senderId: 'wxid_test_master' });
+  const master = (text) => privateMsg(text, { platform: 'wechat', contentSource: 'text', senderName: 'Master', senderId: 'wxid_test_master' });
 
   // 情绪开关、人味、语气/语态、抽象模式都已删除：发这些词按普通聊天处理
   for (const text of ['情绪 关', '人味 高', '语气 抽象', '语态 说脏话']) {
@@ -458,7 +458,7 @@ test('已移除的人设命令不再被识别，也不会提示要魔咒', async
 
 test('管理员可以按群名禁言，禁言后那个群完全不说话', async () => {
   const { bot, config, cleanup } = makeBot();
-  const master = (text) => privateMsg(text, { platform: 'wechat', senderName: 'Master', senderId: 'wxid_test_master' });
+  const master = (text) => privateMsg(text, { platform: 'wechat', contentSource: 'text', senderName: 'Master', senderId: 'wxid_test_master' });
   await bot.decide(master('test-spell'));
 
   const r = await bot.decide(master('别在鼠标群说话'));
@@ -479,7 +479,7 @@ test('管理员可以按群名禁言，禁言后那个群完全不说话', async
 
 test('改名和记忆清理都要先过魔咒，改名后提示词用新名字', async () => {
   const { bot, config, store, cleanup } = makeBot();
-  const master = (text) => privateMsg(text, { platform: 'wechat', senderName: 'Master', senderId: 'wxid_test_master' });
+  const master = (text) => privateMsg(text, { platform: 'wechat', contentSource: 'text', senderName: 'Master', senderId: 'wxid_test_master' });
 
   // 没验证魔咒：改名和清记忆都不执行
   const denied = await bot.decide(master('改名 小鱼'));
@@ -527,7 +527,7 @@ test('改名和记忆清理都要先过魔咒，改名后提示词用新名字',
 test('未配置魔咒时，主人也不能用管理命令', async () => {
   const { bot, config, cleanup } = makeBot();
   config.admin.spell = '';
-  const r = await bot.decide(privateMsg('别在鼠标群说话', { platform: 'wechat', senderName: 'Master', senderId: 'wxid_test_master' }));
+  const r = await bot.decide(privateMsg('别在鼠标群说话', { platform: 'wechat', contentSource: 'text', senderName: 'Master', senderId: 'wxid_test_master' }));
   assert.equal(r.commandType, 'admin_hint');
   assert.match(r.text, /还没有配置管理员魔咒/);
   assert.deepEqual(config.group.mutedGroups, []);
@@ -545,7 +545,7 @@ test('群禁言魔咒只给同一个微信私聊里的主人，并在 30 分钟�
   let now = Date.now();
   bot.now = () => new Date(now);
   const owner = (text, extra = {}) => privateMsg(text, {
-    platform: 'wechat', senderName: 'Master', senderId: 'wxid_test_master', ...extra,
+    platform: 'wechat', contentSource: 'text', senderName: 'Master', senderId: 'wxid_test_master', ...extra,
   });
   assert.equal((await bot.decide(owner('禁言 测试群'))).commandType, 'admin_hint');
   assert.notEqual((await bot.decide(owner('test-spell', { chatType: 'group' }))).commandType, 'admin_spell');
@@ -573,7 +573,7 @@ test('群禁言魔咒只给同一个微信私聊里的主人，并在 30 分钟�
 
 test('管理员能调上下文长度和主动/观点开关', async () => {
   const { bot, config, cleanup } = makeBot();
-  const master = (text) => privateMsg(text, { platform: 'wechat', senderName: 'Master', senderId: 'wxid_test_master' });
+  const master = (text) => privateMsg(text, { platform: 'wechat', contentSource: 'text', senderName: 'Master', senderId: 'wxid_test_master' });
   await bot.decide(master('test-spell'));
 
   const r1 = await bot.decide(master('上下文 20'));

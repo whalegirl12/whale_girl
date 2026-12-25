@@ -40,6 +40,9 @@ class LoopMixin:
             today = G.time.strftime('%Y-%m-%d')
             sent = int(st.get('count') or 0) if st.get('day') == today else 0
             base = self.bot_url.rsplit('/webhook', 1)[0]
+            # due / care / sent 都是桥接身份接口：三条请求都要带同一份 token，
+            # 漏带会被内核 403，主动搭话就永远不触发或丢弃回执。
+            headers = {'x-whale-bridge': '1', 'x-bot-token': self.token or ''}
             active = []
             if G.CARE_QUIET_MIN > 0:
                 try:
@@ -47,7 +50,7 @@ class LoopMixin:
                 except Exception:
                     active = []
             try:
-                r = G.LOCAL_HTTP.get(base + '/api/care/due', params={'last': int(last_ts * 1000), 'sentToday': sent, 'active': ','.join(active)}, timeout=15)
+                r = G.LOCAL_HTTP.get(base + '/api/care/due', params={'last': int(last_ts * 1000), 'sentToday': sent, 'active': ','.join(active)}, headers=headers, timeout=15)
                 due = r.json() or {}
             except Exception as e:
                 G.log_throttled('care-due-fail', '主动搭话检查失败：type=%s detail=%s'
@@ -72,7 +75,7 @@ class LoopMixin:
                 G.log_throttled('care-no-name-' + u[:18], '主动搭话没发：%s 在本地数据库里没有昵称/备注，微信搜不到这个会话（先给 TA 加个备注再试）' % G.safe_id(u), ttl=3600)
                 continue
             try:
-                r2 = G.LOCAL_HTTP.get(base + '/api/care', params={'chat': u}, timeout=40)
+                r2 = G.LOCAL_HTTP.get(base + '/api/care', params={'chat': u}, headers=headers, timeout=40)
                 text = str((r2.json() or {}).get('text') or '').strip()
             except Exception as e:
                 G.log('生成搭话失败：', repr(e))
@@ -97,7 +100,6 @@ class LoopMixin:
                     # 回传失败只重试记账，不重发微信正文；相同 id 由内核去重。
                     import uuid
                     receipt = {'id': uuid.uuid4().hex, 'chat': u, 'text': text, 'group': bool(target.get('isGroup'))}
-                    headers = {'x-whale-bridge': '1', 'x-bot-token': self.token or ''}
                     try:
                         recorded = None
                         for attempt in range(3):

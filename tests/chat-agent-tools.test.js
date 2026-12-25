@@ -116,7 +116,7 @@ for (const stream of [false, true]) test('聊天只读闭环，本地未命中�
   bot.llm.completeAgent = async ({ tools, continuation, toolChoice }) => {
     // 宿主工具（记忆召回、自身状态）也在场，名字顺序固定：内置 → 插件 → 宿主。
     assert.deepEqual(tools.map(x => x.name),
-      ['slang_lookup', 'web_search', 'context_lookup', 'memory_recall', 'self_status']);
+      ['slang_lookup', 'knowledge_search', 'web_search', 'context_lookup', 'memory_recall', 'self_status']);
     if (++step === 1) return call('a', 'slang_lookup', { term: '不存在的夹具词条' });
     if (step === 2) { assert.deepEqual(JSON.parse(continuation.at(-1).content), { found: false }); return call('b', 'web_search', { query: '夹具查询' }); }
     // 宿主工具在场时预算放宽到 4（见 budgetFor），第 3 步还有余量。

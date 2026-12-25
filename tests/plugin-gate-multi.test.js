@@ -44,7 +44,7 @@ function makeEnv() {
   fs.mkdirSync(recordDir);
   return {
     dataDir, root, recordDir,
-    runtime: new UnifiedPluginRuntime({ dataDir, logger: null }),
+    runtime: new UnifiedPluginRuntime({ dataDir, logger: null, appEpoch: 2 }),
     calls: () => {
       const file = path.join(recordDir, 'calls.log');
       if (!fs.existsSync(file)) return [];

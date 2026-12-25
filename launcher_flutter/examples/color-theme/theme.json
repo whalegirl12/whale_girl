@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "html-color-theme",
+  "name": "海盐配色主题",
+  "author": "Whale Girl",
+  "version": "1.0.0",
+  "type": "light",
+  "compatibility": {"sdk": "^1.0.0", "platforms": ["windows", "linux", "macos"]},
+  "colors": {"accent": "#0E7490", "background": "#F0FDFA", "surface": "#FFFFFF", "text": "#12333B", "muted": "#47717A", "border": "#B8DDE0", "field": "#F8FFFF"}
+}

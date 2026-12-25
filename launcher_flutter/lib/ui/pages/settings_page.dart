@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
@@ -7,12 +6,39 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_controller.dart';
+import '../../app/launcher_settings_service.dart';
 import '../../app/launcher_theme.dart';
-import '../../data/config/launcher_ui_config.dart';
 import '../../data/api/legacy_memory_import.dart';
 import '../../data/config/settings_schema.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
+
+/// 把连接测试结果转成状态栏文案。
+///
+/// `/api/settings/test` 成功时把 `{provider, model, ms, sample, ...}` 整个放在
+/// `probe` 对象里，`message/sample` 只在 `probe` 内；`test-service` / `test-vision`
+/// 则把 `message/sample` 放在顶层。顶层非空字符串优先，Map 只按键取值，
+/// 绝不把整个 `probe` Map 字符串化后贴给用户。
+String formatServiceTestStatus(Map<String, dynamic> result) {
+  final probe = result['probe'];
+  final nested = probe is Map ? probe : const <Object?, Object?>{};
+  String pick(String key) {
+    final top = result[key];
+    if (top is String && top.trim().isNotEmpty) return top.trim();
+    final inner = nested[key];
+    return inner is String ? inner.trim() : '';
+  }
+
+  final message = pick('message');
+  final sample = pick('sample');
+  final probeText = probe is String ? probe.trim() : '';
+  final base = message.isNotEmpty
+      ? message
+      : probeText.isNotEmpty
+          ? probeText
+          : '接口调用成功';
+  return sample.isEmpty ? base : '$base $sample';
+}
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, required this.controller});
@@ -25,7 +51,6 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   static const List<String> _tabs = <String>['聊天', '看图', '语音', '搜索'];
-
   final TextEditingController _provider = TextEditingController();
   final TextEditingController _baseUrl = TextEditingController();
   final TextEditingController _model = TextEditingController();
@@ -37,9 +62,6 @@ class _SettingsPageState extends State<SettingsPage> {
   final TextEditingController _requestTimeout = TextEditingController();
   final TextEditingController _adminSpell = TextEditingController();
   final TextEditingController _adminMinutes = TextEditingController();
-  final TextEditingController _accentColor = TextEditingController();
-  final TextEditingController _tintColor = TextEditingController();
-  final TextEditingController _textColor = TextEditingController();
   final Map<String, TextEditingController> _fieldControllers =
       <String, TextEditingController>{};
   final Map<String, dynamic> _fieldValues = <String, dynamic>{};
@@ -56,7 +78,6 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   LauncherSettingsSchema? _schema;
-  LauncherUiConfig _appearance = const LauncherUiConfig();
   int _tab = 0;
   int _advancedTab = -1;
   bool _loading = true;
@@ -68,16 +89,112 @@ class _SettingsPageState extends State<SettingsPage> {
   String _status = '正在读取设置…';
 
   LauncherAppController get c => widget.controller;
+  LauncherSettingsService get settingsService => LauncherSettingsService(c.api);
+
+  final Set<String> _businessScopes = {};
+  bool _restoringBusiness = false;
+  Map<String, TextEditingController> get _chatEditors => {
+        'provider': _provider,
+        'baseUrl': _baseUrl,
+        'model': _model,
+        'apiKey': _apiKey,
+        'temperature': _temperature,
+        'maxTokens': _maxTokens,
+        'frequencyPenalty': _frequencyPenalty,
+        'presencePenalty': _presencePenalty,
+        'requestTimeout': _requestTimeout,
+      };
+  String _scope(String id) => 'launcher/settings/business/$id';
+  Map<String, Object?> _businessSnapshot(String id) {
+    if (id == 'chat') {
+      return {
+        for (final e in _chatEditors.entries) e.key: e.value.text,
+        'thinking': _thinking
+      };
+    }
+    if (id == 'admin') {
+      return {'spell': _adminSpell.text, 'minutes': _adminMinutes.text};
+    }
+    final group = _schema!.group(id)!;
+    return {
+      for (final f in group.fields)
+        f.path: _isTextLike(f) ? _controllerFor(f).text : _fieldValues[f.path]
+    };
+  }
+
+  void _stageBusinessDrafts() {
+    if (_loading || _restoringBusiness) return;
+    for (final id in _businessScopes) {
+      c.themeSettingsDrafts.update(_scope(id), _businessSnapshot(id));
+    }
+  }
+
+  void _openBusinessDrafts() {
+    _restoringBusiness = true;
+    final ids = ['chat', 'admin', for (final g in _schema!.groups) g.id];
+    for (final id in ids) {
+      c.themeSettingsDrafts.open(_scope(id), _businessSnapshot(id));
+      final values = c.themeSettingsDrafts.read(_scope(id));
+      if (id == 'chat') {
+        for (final e in _chatEditors.entries) {
+          e.value.text = values[e.key] as String;
+        }
+        _thinking = values['thinking'] as bool;
+      } else if (id == 'admin') {
+        _adminSpell.text = values['spell'] as String;
+        _adminMinutes.text = values['minutes'] as String;
+      } else {
+        for (final f in _schema!.group(id)!.fields) {
+          if (_isTextLike(f)) {
+            _controllerFor(f).text = values[f.path] as String;
+          } else {
+            _fieldValues[f.path] = values[f.path];
+          }
+        }
+      }
+      _businessScopes.add(id);
+    }
+    _restoringBusiness = false;
+  }
+
+  void _commitBusiness(String id, Map<String, Object?> saved) {
+    final latest = c.themeSettingsDrafts.read(_scope(id));
+    final baseline = Map<String, Object?>.from(saved);
+    final secrets = id == 'chat'
+        ? ['apiKey']
+        : id == 'admin'
+            ? ['spell']
+            : _schema!
+                .group(id)!
+                .fields
+                .where((f) => f.kind == 'secret')
+                .map((f) => f.path);
+    for (final key in secrets) {
+      baseline[key] = '';
+      if (latest[key] == saved[key]) latest[key] = '';
+    }
+    c.themeSettingsDrafts.commit(_scope(id), baseline);
+    c.themeSettingsDrafts.update(_scope(id), latest);
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _stageBusinessDrafts();
+  }
 
   @override
   void initState() {
     super.initState();
-    _appearance = c.config;
+    for (final editor in [..._chatEditors.values, _adminSpell, _adminMinutes]) {
+      editor.addListener(_stageBusinessDrafts);
+    }
     _load();
   }
 
   @override
   void dispose() {
+    _stageBusinessDrafts();
     _provider.dispose();
     _baseUrl.dispose();
     _model.dispose();
@@ -89,9 +206,6 @@ class _SettingsPageState extends State<SettingsPage> {
     _requestTimeout.dispose();
     _adminSpell.dispose();
     _adminMinutes.dispose();
-    _accentColor.dispose();
-    _tintColor.dispose();
-    _textColor.dispose();
     for (final controller in _fieldControllers.values) {
       controller.dispose();
     }
@@ -176,11 +290,8 @@ class _SettingsPageState extends State<SettingsPage> {
       _thinking = _read('thinking') == 'true';
       final secrets = configResult['secrets'];
       _adminConfigured = secrets is Map && secrets['admin.spell'] == true;
-      _appearance = c.config;
-      _fill(_accentColor, _appearance.accentColor);
-      _fill(_tintColor, _appearance.tintColor);
-      _fill(_textColor, _appearance.textColor);
       _loadFieldValues();
+      _openBusinessDrafts();
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -284,7 +395,7 @@ class _SettingsPageState extends State<SettingsPage> {
   TextEditingController _controllerFor(SettingsFieldSpec field) {
     return _fieldControllers.putIfAbsent(
       field.path,
-      () => TextEditingController(),
+      () => TextEditingController()..addListener(_stageBusinessDrafts),
     );
   }
 
@@ -308,6 +419,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _saveGroup(SettingsGroupSpec group) async {
+    _stageBusinessDrafts();
+    final savedDraft = _businessSnapshot(group.id);
     if (mounted) setState(() => _busy = true);
     final settingsBody = <String, dynamic>{};
     final patch = <String, dynamic>{};
@@ -354,12 +467,13 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     try {
       await _enqueueSave(() async {
-        if (settingsBody.isNotEmpty) await c.api.saveSettings(settingsBody);
-        if (patch.isNotEmpty) await c.api.patchConfig(patch);
+        await settingsService.saveGroup(
+            settings: settingsBody, configPatch: patch);
       });
       if (!mounted) return;
       setState(() {
         _status = '${group.title}设置已保存。';
+        _commitBusiness(group.id, savedDraft);
         for (final field in group.fields.where((f) => f.kind == 'secret')) {
           final sent = field.interfaceKind == 'settings'
               ? settingsBody[field.requestPath]
@@ -413,6 +527,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _saveChat() async {
+    _stageBusinessDrafts();
+    final savedDraft = _businessSnapshot('chat');
     final chat = _schema?.group('api.chat');
     final limits = {
       if (chat != null)
@@ -468,13 +584,13 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     try {
       await _enqueueSave(() async {
-        await c.api.saveSettings(body);
-        if (patch.isNotEmpty) await c.api.patchConfig(patch);
+        await settingsService.saveGroup(settings: body, configPatch: patch);
       });
       if (!mounted) return;
       setState(() {
         _busy = false;
         _status = 'API 接入设置已保存。';
+        _commitBusiness('chat', savedDraft);
         if (_apiKey.text.trim() == key) _apiKey.clear();
       });
     } catch (error) {
@@ -528,14 +644,15 @@ class _SettingsPageState extends State<SettingsPage> {
         });
       }
       final result = switch (tab) {
-        0 => await c.api.testSettings(),
-        1 => await c.api.testVision({}),
-        2 => await c.api.testService('voice', {'provider': 'voice', ...body}),
-        _ => await c.api.testService('deepseek', {'provider': 'deepseek'}),
+        0 => await settingsService.testChat(),
+        1 => await settingsService.testVision({}),
+        2 => await settingsService
+            .testService('voice', {'provider': 'voice', ...body}),
+        _ => await settingsService
+            .testService('deepseek', {'provider': 'deepseek'}),
       };
       if (mounted) {
-        setState(() => _status =
-            '${result['message'] ?? result['probe'] ?? '接口调用成功'} ${result['sample'] ?? ''}');
+        setState(() => _status = formatServiceTestStatus(result));
       }
     } catch (error) {
       if (mounted) setState(() => _status = '测试失败：$error');
@@ -571,12 +688,32 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<Map<String, dynamic>> _enqueueReset(List<String> paths) async {
     late Map<String, dynamic> result;
     await _enqueueSave(() async {
-      result = await c.api.resetConfig(paths);
+      result = await settingsService.reset(paths);
+      bool affected(String id) {
+        if (paths.isEmpty) return true;
+        final fields = id == 'chat'
+            ? ['provider', 'baseUrl', 'model', 'thinking', 'deepseek']
+            : id == 'admin'
+                ? ['admin']
+                : _schema!.group(id)!.fields.map((f) => f.path);
+        return fields.any((field) => paths.any((path) =>
+            field == path ||
+            field.startsWith('$path.') ||
+            path.startsWith('$field.')));
+      }
+
+      final resetScopes = _businessScopes.where(affected).toList();
+      for (final id in resetScopes) {
+        c.themeSettingsDrafts.close(_scope(id));
+        _businessScopes.remove(id);
+      }
     });
     return result;
   }
 
   Future<void> _saveAdmin() async {
+    _stageBusinessDrafts();
+    final savedDraft = _businessSnapshot('admin');
     final spell = _adminSpell.text.trim();
     final minutes = _number(_adminMinutes)?.toInt();
     if (minutes == null || minutes < 1 || minutes > 1440) {
@@ -595,6 +732,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!mounted) return;
     setState(() {
       _status = '管理员魔咒已保存。';
+      _commitBusiness('admin', savedDraft);
       if (_adminSpell.text.trim() == spell) _adminSpell.clear();
       if (spell.isNotEmpty) _adminConfigured = true;
     });
@@ -604,7 +742,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      await c.api.clearSecrets(const <String>['admin.spell']);
+      await settingsService.clearAdminSecret();
       if (!mounted) return;
       setState(() {
         _busy = false;
@@ -618,33 +756,6 @@ class _SettingsPageState extends State<SettingsPage> {
         _status = '清除失败：$error';
       });
     }
-  }
-
-  Future<void> _saveAppearance() async {
-    _appearance = _appearance.copyWith(
-      accentColor: _accentColor.text.trim(),
-      tintColor: _tintColor.text.trim(),
-      textColor: _textColor.text.trim(),
-    );
-    final appearance = _appearance;
-    await _enqueueSave(() => c.updateConfig(appearance, message: '外观设置已保存'));
-    if (!mounted) return;
-    setState(() => _status = '外观设置已保存。');
-  }
-
-  Future<void> _pickBackdrop() async {
-    const typeGroup = XTypeGroup(
-      label: '背景图片',
-      extensions: <String>['png', 'jpg', 'jpeg', 'bmp'],
-    );
-    final file = await openFile(
-      acceptedTypeGroups: const <XTypeGroup>[typeGroup],
-    );
-    if (file == null || !mounted) return;
-    setState(() {
-      _appearance = _appearance.copyWith(backdrop: file.path);
-    });
-    await _saveAppearance();
   }
 
   @override
@@ -669,8 +780,6 @@ class _SettingsPageState extends State<SettingsPage> {
           AutoSaveForm(save: _saveAdmin, child: _adminCard(colors)),
           const SizedBox(height: 14),
           _advancedCard(colors),
-          const SizedBox(height: 14),
-          AutoSaveForm(save: _saveAppearance, child: _appearanceCard(colors)),
           const SizedBox(height: 10),
           LauncherCard(
             padding: const EdgeInsets.fromLTRB(14, 9, 14, 9),
@@ -1185,7 +1294,7 @@ class _SettingsPageState extends State<SettingsPage> {
               setState(() => _busy = true);
               try {
                 await _enqueueSave(() async {
-                  await c.api.patchConfig({
+                  await settingsService.saveGroup(configPatch: {
                     'group.requireAt': true,
                     'group.freeChat': value == '允许偶尔插话'
                   });
@@ -1579,297 +1688,6 @@ class _SettingsPageState extends State<SettingsPage> {
             const SizedBox(height: 3),
             Small(field.unit),
           ],
-        ],
-      ),
-    );
-  }
-
-  Widget _appearanceCard(LauncherColors colors) {
-    return LauncherCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          const H2('外观'),
-          const SizedBox(height: 6),
-          const Small(
-            '只影响启动器界面。背景图、模糊和透明度继续写入现有 launcher-ui.json。',
-          ),
-          if (c.activeTheme != null) ...<Widget>[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: colors.fieldBg,
-                border: Border.all(color: colors.line),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                children: <Widget>[
-                  Icon(Icons.palette_outlined, size: 18, color: colors.accent),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Small(
-                      '当前主题：${c.activeTheme!.name} · '
-                      '${c.activeThemePluginId}',
-                      color: colors.text2,
-                    ),
-                  ),
-                  Small('在插件市场启停', color: colors.muted),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 12),
-          LauncherCheckbox(
-            value: _appearance.isDark,
-            onChanged: (value) => setState(
-              () => _appearance = _appearance.copyWith(
-                theme: value ? 'dark' : 'light',
-              ),
-            ),
-            label: '深色模式（关闭后使用浅色）',
-          ),
-          const SizedBox(height: 10),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final hasBackdrop = _appearance.backdrop.isNotEmpty &&
-                  File(_appearance.backdrop).existsSync();
-              final preview = Container(
-                width: 216,
-                height: 116,
-                decoration: BoxDecoration(
-                  color: colors.surface3,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: colors.cardBorder),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: hasBackdrop
-                    ? Image.file(
-                        File(_appearance.backdrop),
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Center(
-                            child:
-                                Small('背景图无法读取', textAlign: TextAlign.center)),
-                      )
-                    : const Center(child: Small('未设置背景图')),
-              );
-              final details = Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Small(
-                    _appearance.backdrop.isEmpty
-                        ? '支持 PNG、JPG、JPEG、BMP。'
-                        : _appearance.backdrop,
-                    maxLines: 2,
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: <Widget>[
-                      LauncherButton(
-                        '选择图片…',
-                        icon: Icons.image_outlined,
-                        onPressed: _busy ? null : _pickBackdrop,
-                      ),
-                      LauncherButton(
-                        '清除背景',
-                        icon: Icons.hide_image_outlined,
-                        onPressed: _appearance.backdrop.isEmpty
-                            ? null
-                            : () => setState(
-                                  () => _appearance = _appearance.copyWith(
-                                    backdrop: '',
-                                  ),
-                                ),
-                      ),
-                    ],
-                  ),
-                ],
-              );
-              if (constraints.maxWidth < 560) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    preview,
-                    const SizedBox(height: 10),
-                    details,
-                  ],
-                );
-              }
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  preview,
-                  const SizedBox(width: 14),
-                  Expanded(child: details),
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 10),
-          FieldRow(
-            label: '背景填充',
-            child: LauncherCombo(
-              value: switch (_appearance.backdropFit) {
-                'uniform' => '等比完整（留边）',
-                'stretch' => '拉伸铺满',
-                _ => '等比裁剪（铺满）',
-              },
-              items: const <String>[
-                '等比裁剪（铺满）',
-                '拉伸铺满',
-                '等比完整（留边）',
-              ],
-              onChanged: (value) {
-                final fit = switch (value) {
-                  '等比裁剪（铺满）' => 'fill',
-                  '等比完整（留边）' => 'uniform',
-                  '拉伸铺满' => 'stretch',
-                  _ => 'fill',
-                };
-                setState(
-                  () => _appearance = _appearance.copyWith(backdropFit: fit),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 10),
-          _sliderRow(
-            colors,
-            label: '背景模糊',
-            value: _appearance.backdropBlur,
-            min: 0,
-            max: 60,
-            text: '${_appearance.backdropBlur.round()} px',
-            onChanged: (value) => setState(
-              () => _appearance = _appearance.copyWith(backdropBlur: value),
-            ),
-          ),
-          _sliderRow(
-            colors,
-            label: '背景透明度',
-            value: (1 - _appearance.backdropOpacity) * 100,
-            min: 0,
-            max: 100,
-            text: '${((1 - _appearance.backdropOpacity) * 100).round()}%',
-            onChanged: (value) => setState(
-              () => _appearance = _appearance.copyWith(
-                backdropOpacity: 1 - value / 100,
-              ),
-            ),
-          ),
-          _sliderRow(
-            colors,
-            label: '面板不透明度',
-            value: _appearance.surfaceOpacity * 100,
-            min: 0,
-            max: 100,
-            text: '${(_appearance.surfaceOpacity * 100).round()}%',
-            onChanged: (value) => setState(
-              () => _appearance = _appearance.copyWith(
-                surfaceOpacity: value / 100,
-              ),
-            ),
-          ),
-          const SizedBox(height: 4),
-          LauncherCheckbox(
-            value: _appearance.monet,
-            onChanged: (value) => setState(
-              () => _appearance = _appearance.copyWith(monet: value),
-            ),
-            label: '从背景图自动取色（莫奈）',
-          ),
-          LauncherCheckbox(
-            value: _appearance.textHalo,
-            onChanged: (value) => setState(
-              () => _appearance = _appearance.copyWith(textHalo: value),
-            ),
-            label: '文字描边（有背景图时提高可读性）',
-          ),
-          const SizedBox(height: 8),
-          _colorRow('主题色', _accentColor, colors.accent),
-          _colorRow('遮罩色', _tintColor, colors.backdropTint),
-          _colorRow('文字色', _textColor, colors.text),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: LauncherButton(
-              '保存外观',
-              icon: Icons.palette_outlined,
-              onPressed: _busy ? null : _saveAppearance,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _colorRow(
-    String label,
-    TextEditingController controller,
-    Color fallback,
-  ) {
-    final color = launcherColorFromHex(controller.text, fallback: fallback);
-    return Padding(
-      padding: const EdgeInsets.only(top: 7),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: <Widget>[
-          SizedBox(width: 118, child: Label(label)),
-          Container(
-            width: 38,
-            height: 32,
-            margin: const EdgeInsets.only(right: 8),
-            decoration: BoxDecoration(
-              color: color,
-              borderRadius: BorderRadius.circular(7),
-              border: Border.all(
-                color: LauncherTheme.of(context).colors.cardBorder,
-              ),
-            ),
-          ),
-          Expanded(
-            child: LauncherField(
-              controller: controller,
-              hint: '#RRGGBB',
-              onChanged: (_) => setState(() {}),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _sliderRow(
-    LauncherColors colors, {
-    required String label,
-    required double value,
-    required double min,
-    required double max,
-    required String text,
-    required ValueChanged<double> onChanged,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: <Widget>[
-          SizedBox(width: 118, child: Label(label)),
-          Expanded(
-            child: Slider(
-              value: value.clamp(min, max),
-              min: min,
-              max: max,
-              activeColor: colors.accent,
-              inactiveColor: colors.surface3,
-              onChanged: onChanged,
-              onChangeEnd: (_) => unawaited(_saveAppearance()),
-            ),
-          ),
-          SizedBox(
-            width: 52,
-            child: Small(text, textAlign: TextAlign.right),
-          ),
         ],
       ),
     );

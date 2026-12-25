@@ -18,6 +18,8 @@ class BridgePage extends StatefulWidget {
 }
 
 class _BridgePageState extends State<BridgePage> {
+  static const _draftScope = 'launcher/settings/bridge';
+  bool _restoringDraft = false;
   List<Map<String, dynamic>> _accounts = const <Map<String, dynamic>>[];
   final Set<String> _selectedContacts = <String>{};
   String _sendMethod = '自动：后台优先，失败回前台';
@@ -61,9 +63,57 @@ class _BridgePageState extends State<BridgePage> {
 
   LauncherAppController get c => widget.controller;
 
+  Map<String, TextEditingController> get _draftFields => {
+        'replyChance': _replyChance,
+        'backChance': _backChance,
+        'patCooldown': _patCooldown,
+        'patMax': _patMax,
+        'charGap': _charGap,
+      };
+
+  Map<String, Object?> _draftSnapshot() => {
+        for (final entry in _draftFields.entries) entry.key: entry.value.text,
+        'sendMethod': _sendMethod,
+        'guard': _guard,
+        'imageMode': _imageMode,
+        'snap': _snap,
+        'charMode': _charMode,
+        'unhide': _unhide,
+        'verify': _verify,
+        'strip': _strip,
+      };
+
+  void _stageDraft() {
+    if (!_configLoaded || _restoringDraft) return;
+    c.themeSettingsDrafts.update(_draftScope, _draftSnapshot());
+  }
+
+  void _changeCompatibility(VoidCallback action) {
+    setState(action);
+    _stageDraft();
+  }
+
+  void _restoreDraft() {
+    final draft = c.themeSettingsDrafts.read(_draftScope);
+    for (final entry in _draftFields.entries) {
+      entry.value.text = draft[entry.key] as String;
+    }
+    _sendMethod = draft['sendMethod'] as String;
+    _guard = draft['guard'] as bool;
+    _imageMode = draft['imageMode'] as String;
+    _snap = draft['snap'] as bool;
+    _charMode = draft['charMode'] as String;
+    _unhide = draft['unhide'] as bool;
+    _verify = draft['verify'] as bool;
+    _strip = draft['strip'] as bool;
+  }
+
   @override
   void initState() {
     super.initState();
+    for (final field in _draftFields.values) {
+      field.addListener(_stageDraft);
+    }
     _nodeReady = c.snapshot.nodeReady;
     c.addListener(_onKernelChanged);
     _loadAccounts();
@@ -73,6 +123,7 @@ class _BridgePageState extends State<BridgePage> {
   // 桥接页会留在 IndexedStack 中。内核从离线恢复时重读账号列表，不主动触发耗时扫描。
   void _onKernelChanged() {
     if (!mounted) return;
+    // verifiedWechatAccount 是账号目录 ID，_waitingFor 来自 current/所选目录，同为 ID 才能比较。
     if (_waitingFor.isNotEmpty &&
         (c.snapshot.verifiedWechatAccount == _waitingFor ||
             !c.snapshot.nodeUp)) {
@@ -121,12 +172,13 @@ class _BridgePageState extends State<BridgePage> {
       final bg = wx['bgSend'] as Map<String, dynamic>? ?? {};
       final pat = config['pat'] as Map<String, dynamic>? ?? {};
       setState(() {
+        _restoringDraft = true;
         _guard = wx['accountGuard'] == true;
         _boundAccount = '${wx['account'] ?? ''}';
         _snap = (config['features'] as Map?)?['pat'] == true;
         _imageMode = wx['imageFetchMode'] == 'window' ? '窗口截图' : '本地清晰取图（默认）';
         _sendMethod = bg['enabled'] == false || wx['backgroundSend'] == false
-            ? '仅前台：剪贴板粘贴'
+            ? '仅前台：传统前台发送'
             : bg['fallbackToForeground'] == false
                 ? '后台严格（原有设置）'
                 : '自动：后台优先，失败回前台';
@@ -139,6 +191,9 @@ class _BridgePageState extends State<BridgePage> {
         _unhide = bg['unhideWindow'] != false;
         _verify = bg['verify'] != false;
         _strip = bg['stripUnencodable'] != false;
+        c.themeSettingsDrafts.open(_draftScope, _draftSnapshot());
+        _restoreDraft();
+        _restoringDraft = false;
         _configLoaded = true;
       });
     } catch (error) {
@@ -148,6 +203,8 @@ class _BridgePageState extends State<BridgePage> {
 
   Future<void> _saveCompatibility() async {
     if (!_configLoaded) throw StateError('请先读取桥接设置');
+    _stageDraft();
+    final savedDraft = _draftSnapshot();
     double chance(TextEditingController field, String label) {
       final value = double.tryParse(field.text.trim());
       if (value == null || !value.isFinite || value < 0 || value > 100) {
@@ -177,11 +234,14 @@ class _BridgePageState extends State<BridgePage> {
       'wechat.bgSend.unhideWindow': _unhide,
       'wechat.bgSend.verify': _verify,
       'wechat.bgSend.stripUnencodable': _strip,
-      'wechat.bgSend.enabled': _sendMethod != '仅前台：剪贴板粘贴',
+      'wechat.bgSend.enabled': _sendMethod != '仅前台：传统前台发送',
       'wechat.bgSend.fallbackToForeground': _sendMethod == '自动：后台优先，失败回前台',
-      if (_sendMethod != '仅前台：剪贴板粘贴') 'wechat.backgroundSend': true,
+      'wechat.backgroundSend': _sendMethod != '仅前台：传统前台发送',
     }, done: '桥接兼容选项已保存');
     if (!ok) throw LauncherApiException(c.statusText);
+    final latestDraft = c.themeSettingsDrafts.read(_draftScope);
+    c.themeSettingsDrafts.commit(_draftScope, savedDraft);
+    c.themeSettingsDrafts.update(_draftScope, latestDraft);
   }
 
   Future<void> _refreshAccounts() async {
@@ -262,6 +322,7 @@ class _BridgePageState extends State<BridgePage> {
     final name = _accountName(item);
     // active 只表示配置里选了这个目录。实际连接的账号由桥接心跳确认。
     final selected = item['active'] == true;
+    // 账号卡 id 是目录 ID，和 verifiedWechatAccount（同为目录 ID，不是昵称）比较。
     final current = id.isNotEmpty &&
         id == c.snapshot.verifiedWechatAccount &&
         _waitingFor.isEmpty;
@@ -460,15 +521,16 @@ class _BridgePageState extends State<BridgePage> {
                             value: _sendMethod,
                             items: const <String>[
                               '自动：后台优先，失败回前台',
-                              '仅前台：剪贴板粘贴',
+                              '仅前台：传统前台发送',
                               '后台严格（原有设置）'
                             ],
-                            onChanged: (value) => setState(
+                            onChanged: (value) => _changeCompatibility(
                                 () => _sendMethod = value ?? _sendMethod),
                           )),
                     ]),
                 const SizedBox(height: 7),
-                const Small('表情包、语音和朋友圈会切到微信前台。'),
+                const Small(
+                    '图片、语音和表情包在微信 4.2+ 可尝试后台发送；不支持或失败时按前台兜底设置处理。朋友圈后台操作失败时不会切到前台重试。'),
                 const SizedBox(height: 12),
                 if (_loadingAccounts)
                   const LinearProgressIndicator(minHeight: 2)
@@ -526,7 +588,8 @@ class _BridgePageState extends State<BridgePage> {
                               LauncherCheckbox(
                                   value: _guard,
                                   label: '双开守卫',
-                                  onChanged: (v) => setState(() => _guard = v)),
+                                  onChanged: (v) =>
+                                      _changeCompatibility(() => _guard = v)),
                               LauncherButton('手动绑定账号',
                                   onPressed: !_configLoaded ||
                                           _scanningAccounts ||
@@ -543,14 +606,14 @@ class _BridgePageState extends State<BridgePage> {
                                 child: LauncherCombo(
                                     value: _imageMode,
                                     items: const ['本地清晰取图（默认）', '窗口截图'],
-                                    onChanged: (v) => setState(
+                                    onChanged: (v) => _changeCompatibility(
                                         () => _imageMode = v ?? _imageMode))),
                             const SizedBox(height: 10),
                             LauncherCheckbox(
                                 value: _snap,
                                 label: '启用拍一拍',
                                 onChanged: (value) =>
-                                    setState(() => _snap = value)),
+                                    _changeCompatibility(() => _snap = value)),
                             const SizedBox(height: 12),
                             Wrap(spacing: 12, runSpacing: 8, children: [
                               for (final entry in {
@@ -582,8 +645,10 @@ class _BridgePageState extends State<BridgePage> {
                                                 'gbk',
                                                 'utf16'
                                               ],
-                                              onChanged: (v) => setState(() =>
-                                                  _charMode = v ?? 'auto'))),
+                                              onChanged: (v) =>
+                                                  _changeCompatibility(() =>
+                                                      _charMode =
+                                                          v ?? 'auto'))),
                                       SizedBox(
                                           width: 150,
                                           child: LauncherField(
@@ -596,18 +661,18 @@ class _BridgePageState extends State<BridgePage> {
                                     LauncherCheckbox(
                                         value: _unhide,
                                         label: '微信最小化时允许恢复窗口',
-                                        onChanged: (v) =>
-                                            setState(() => _unhide = v)),
+                                        onChanged: (v) => _changeCompatibility(
+                                            () => _unhide = v)),
                                     LauncherCheckbox(
                                         value: _verify,
                                         label: '发送后回读确认',
-                                        onChanged: (v) =>
-                                            setState(() => _verify = v)),
+                                        onChanged: (v) => _changeCompatibility(
+                                            () => _verify = v)),
                                     LauncherCheckbox(
                                         value: _strip,
                                         label: '过滤无法编码字符',
-                                        onChanged: (v) =>
-                                            setState(() => _strip = v)),
+                                        onChanged: (v) => _changeCompatibility(
+                                            () => _strip = v)),
                                   ],
                                 )),
                             const SizedBox(height: 12),
@@ -730,11 +795,13 @@ class _ContactsDialogState extends State<_ContactsDialog> {
   final _search = TextEditingController();
   final Set<String> _selected = <String>{};
   String _filter = '全部';
+  bool _allMuted = false;
 
   @override
   void initState() {
     super.initState();
-    _selected.addAll(widget.selected);
+    _selected.addAll(widget.selected.where((id) => id != '*'));
+    _allMuted = !widget.whitelist && widget.selected.contains('*');
     _search.addListener(() => setState(() {}));
   }
 
@@ -758,7 +825,15 @@ class _ContactsDialogState extends State<_ContactsDialog> {
               .endsWith('@chatroom');
     }
 
-    final items = widget.contacts.where((item) {
+    final available = [
+      ...widget.contacts,
+      // 缓存缺失的已选账号也要能看见和取消，不能只在隐藏集合中保留。
+      for (final id in widget.selected.where((id) => id != '*'))
+        if (!widget.contacts.any((item) => '${item['wxid'] ?? item['id'] ?? ''}' == id))
+          <String, dynamic>{'wxid': id, 'name': id},
+    ];
+    final items = available.where((item) {
+      if (item['wxid'] == '*' || item['id'] == '*') return false;
       final group = isGroup(item);
       if (_filter == '群聊' && !group) return false;
       if (_filter == '联系人' && group) return false;
@@ -775,13 +850,13 @@ class _ContactsDialogState extends State<_ContactsDialog> {
               icon: const Icon(Icons.close, size: 18)),
         ]),
         actions: [
-          Small('已选 ${_selected.length} 个'),
+          Small(_allMuted ? '全部静音' : '已选 ${_selected.length} 个'),
           LauncherButton('取消', onPressed: () => Navigator.pop(context, false)),
           LauncherButton('保存范围', kind: LauncherButtonKind.primary,
               onPressed: () {
             widget.selected
               ..clear()
-              ..addAll(_selected);
+              ..addAll(_allMuted ? <String>{'*'} : _selected);
             Navigator.pop(context, true);
           }),
         ],
@@ -789,6 +864,13 @@ class _ContactsDialogState extends State<_ContactsDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (!widget.whitelist) ...[
+                LauncherCheckbox(value: _allMuted, label: '全部静音',
+                    onChanged: (value) => setState(() => _allMuted = value)),
+                if (_allMuted)
+                  const Small('暂停向所有会话发言；取消后恢复按名单静音。'),
+                const SizedBox(height: 8),
+              ],
               Small(widget.whitelist
                   ? '开启「仅白名单可发言」后，只回复勾选的群聊和联系人。留空将全部禁言，点名或 @ 也不会回复。'
                   : '勾选的群聊和联系人将被禁言，点名或 @ 也不会回复。黑名单优先于白名单。'),
@@ -828,7 +910,7 @@ class _ContactsDialogState extends State<_ContactsDialog> {
                                     ? _selected.remove(id)
                                     : _selected.add(id));
                                 return InkWell(
-                                    onTap: toggle,
+                                    onTap: _allMuted ? null : toggle,
                                     child: Padding(
                                         padding: const EdgeInsets.symmetric(
                                             horizontal: 10, vertical: 8),

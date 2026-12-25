@@ -47,13 +47,13 @@ test('清单随会话裁剪：群聊没有朋友圈和日记，非主人没有�
   const { bot } = makeBot({ modules: { contacts: {}, diary: {}, moments: {} } });
   const names = message => catalog(bot, undefined, message).map(tool => tool.name);
 
-  assert.deepEqual(names(msg()), ['slang_lookup', 'web_search', 'context_lookup',
+  assert.deepEqual(names(msg()), ['slang_lookup', 'knowledge_search', 'web_search', 'context_lookup',
     'memory_recall', 'contact_lookup', 'self_status', 'diary_read', 'moments_read', 'voice_status', 'moments_interact']);
   // 群聊：朋友圈、日记只在私聊出现（沿用原来的门槛），通讯录仍可用（主人）
-  assert.deepEqual(names(msg({ chatType: 'group' })), ['slang_lookup', 'web_search', 'context_lookup',
+  assert.deepEqual(names(msg({ chatType: 'group' })), ['slang_lookup', 'knowledge_search', 'web_search', 'context_lookup',
     'memory_recall', 'contact_lookup', 'self_status', 'voice_status']);
   // 非主人：通讯录、日记、朋友圈全部下线
-  assert.deepEqual(names(msg({ isMaster: false })), ['slang_lookup', 'web_search', 'context_lookup',
+  assert.deepEqual(names(msg({ isMaster: false })), ['slang_lookup', 'knowledge_search', 'web_search', 'context_lookup',
     'memory_recall', 'self_status', 'voice_status']);
   // 非微信通道没有语音
   assert.deepEqual(names(msg({ platform: 'web' })).filter(name => name === 'voice_status'), []);

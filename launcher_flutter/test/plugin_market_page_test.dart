@@ -169,9 +169,7 @@ void main() {
     await pumpPage(tester, const Size(620, 760));
     Future<void> choose(String label) async {
       final text = find.text(label);
-      final menuItem = find.ancestor(
-          of: text, matching: find.byType(CheckedPopupMenuItem<int>));
-      await tester.tap(menuItem.evaluate().isEmpty ? text.first : menuItem);
+      await tester.tap(text.hitTestable().first);
       await tester.pumpAndSettle();
     }
 

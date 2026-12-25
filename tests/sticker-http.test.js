@@ -259,7 +259,9 @@ test('维护完成启动索引，关停和关闭总开关都能阻止旧扫描�
   assert.equal(stops, 1);
   config.features.stickers = true;
   service.reconcile();
-  index.refresh = async () => service.stop();
+  // stop() 会等待正在进行的维护结束；维护中的索引刷新只能触发关停，不能反过来等待 stop()，
+  // 否则就是测试桩自己制造的自等待环路（真实索引 refresh 不调用 stop）。
+  index.refresh = async () => { service.stop(); };
   await service.startMaintenanceNow();
   assert.equal(starts, 1);
   assert.equal(service.startMaintenance(), false);

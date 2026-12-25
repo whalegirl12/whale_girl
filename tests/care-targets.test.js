@@ -160,6 +160,57 @@ test('白名单/主人填成账号目录名（多 4 位哈希）也能认出主�
   assert.equal(out.target.name, '测试主人', '要能解析成昵称，不能把 wxid 当名字');
 });
 
+test('三号合一：wxid、自定义微信号、昵称/备注都解析到同一个联系人和显示名', (t) => {
+  // 2026-12-22 的日志里目标名是自定义微信号，桥接拿它搜到会话，核对时却撞上
+  // 本地昵称/备注。现在任意一种写法都能查回同一个联系人，下发的 name 是显示名。
+  const { config, contacts } = fixture(t);
+  contacts.sync({
+    account: 'wxid_master',
+    items: [{ wxid: 'wxid_master', name: '测试主人', remark: '主人备注', wechatId: 'my_wechat_id' }],
+  });
+  for (const form of ['wxid_master', 'my_wechat_id', 'MY_WECHAT_ID', '测试主人', '主人备注']) {
+    assert.equal(contacts.get(form)?.wxid, 'wxid_master', form);
+    config.persona.master = { names: [], wxids: [form] };
+    const out = decide(config, contacts);
+    assert.equal(out.due, true, form);
+    assert.equal(out.target.wxid, form);
+    assert.equal(out.target.kind, 'master', form);
+    assert.equal(out.target.name, '主人备注', form);
+  }
+});
+
+test('重名昵称不猜人：联系人缓存返回空，不会把消息发错同名的人', (t) => {
+  const { config, contacts } = fixture(t);
+  contacts.sync({
+    account: 'wxid_master',
+    items: [
+      { wxid: 'wxid_a', name: '同名的人', wechatId: 'alias_a' },
+      { wxid: 'wxid_b', name: '同名的人', wechatId: 'alias_b' },
+    ],
+  });
+  assert.equal(contacts.get('同名的人'), null);
+  assert.equal(contacts.get('alias_a').wxid, 'wxid_a');
+  assert.equal(contacts.get('alias_b').wxid, 'wxid_b');
+  assert.equal(contacts.get('wxid_a').wxid, 'wxid_a');
+});
+
+test('主人绑定 wxid，白名单写自定义微信号或昵称，仍认成同一个主人', (t) => {
+  const { config, contacts } = fixture(t);
+  contacts.sync({
+    account: 'wxid_master',
+    items: [{ wxid: 'wxid_master', name: '测试主人', remark: '主人备注', wechatId: 'my_wechat_id' }],
+  });
+  for (const form of ['wxid_master', 'my_wechat_id', '测试主人', '主人备注']) {
+    config.persona.master = { names: [], wxids: ['wxid_master'] };
+    config.care = { ...config.care, whitelist: [form], onlyMaster: true, allowOthers: false };
+    const out = decide(config, contacts);
+    assert.equal(out.due, true, form);
+    assert.equal(out.target.wxid, form);
+    assert.equal(out.target.kind, 'master', form);
+    assert.equal(out.target.name, '主人备注', form);
+  }
+});
+
 test('联系人缓存落盘后能重新读出来（原子写）', (t) => {
   const { config, contacts } = fixture(t);
   const again = new ContactsCache(config);

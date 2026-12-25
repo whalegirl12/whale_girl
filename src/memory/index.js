@@ -1,21 +1,21 @@
 'use strict';
 
 /**
- * 记忆模块的唯一对外入口。
+ * 记忆模块的门面与纯函数工具集合（当前状态，勿按早期迁移注释理解）。
  *
- * 现在 pipeline 直接调了 store 的二十来个方法，等于把「记忆怎么存」摊在对话流程里。
- * 这里收成四个动作：ingest（写）/ consolidate（升）/ recall（读）/ forget（降级或删）。
- * pipeline 只 import 这一个文件，不再碰人物卡、事件、摘要这些结构。
+ * 已可用：recall（注入上下文，含档案召回）、ingest（写入转发）。
+ * 仍是占位：consolidate / forget 固定返回 { skipped: true, reason: 'not_implemented' }，
+ * 不要在生产路径调用它们；episode 关闭、摘要与长期卡片的真正实现在 store 与
+ * pipeline/decisionPrompt 等调用方里（pipeline/bot.js 等仍直接 require 记忆子模块）。
  *
  * 迁移是分阶段的（见 docs/记忆系统.md）：
  *   PR1：recall 转发给 store.buildContext，行为与改造前逐字段一致；
  *   PR3：recallArchive 打开时，额外在长期档案上做一次 BM25 召回；
- *   PR5：recall 换成纯 record 三层投影，转发实现删除。
+ *   PR5：recall 换成纯 record 三层投影，转发实现删除（尚未完成）。
  */
 
 const record = require('./record');
 const search = require('./search');
-const scope = require('./scope');
 const leakGuard = require('./leakGuard');
 const formatVersion = require('./formatVersion');
 const { MEMORY_SCOPE_NOTICE } = require('./format');
@@ -24,9 +24,6 @@ const { estimateBudgetTokens } = require('./tokens');
 /** 默认给「相关回忆」多少 token：@5,500 预算下从 recent 里切 700 */
 const RECALL_BUDGET = 700;
 const RECALL_TOP_K = 3;
-/** 公开信息段：只放几条最能用的，不跟相关回忆抢预算 */
-const SHARED_BUDGET = 300;
-const SHARED_TOP_K = 6;
 
 /** 一条回忆最多占多少字：太长会把同一条里的无关内容一起塞进去 */
 const RECALL_ITEM_CHARS = 220;
@@ -72,28 +69,6 @@ function renderRecall(hits, { budget = RECALL_BUDGET } = {}) {
 }
 
 /**
- * 公开信息段。每条都标 [公开]，并明确写在提示词里「标了公开的才可以说」。
- * 不带日期：公开档案是「她是谁」的一部分，不是某天发生的事。
- */
-function renderShared(records, { budget = SHARED_BUDGET } = {}) {
-  const list = (Array.isArray(records) ? records : []).filter((r) => r && r.text);
-  if (!list.length) return { text: '', tokens: 0 };
-  const limit = Math.max(40, Number(budget) || SHARED_BUDGET);
-  const lines = list.slice(0, SHARED_TOP_K).map((r) => {
-    const text = String(r.text).replace(/\s+/g, ' ').trim();
-    const clipped = text.length > 60 ? `${text.slice(0, 60)}…` : text;
-    return `[公开] ${clipped}`;
-  });
-  const build = () => `【可以公开的信息】\n${lines.join('\n')}`;
-  let text = build();
-  while (lines.length > 1 && estimateBudgetTokens(text) > limit) {
-    lines.pop();
-    text = build();
-  }
-  return { text, tokens: estimateBudgetTokens(text) };
-}
-
-/**
  * 读：一次拿到本轮要用的全部记忆。
  *
  * 返回结构和 store.buildContext 保持一致（pipeline 只读这几个字段），
@@ -104,8 +79,6 @@ function renderShared(records, { budget = SHARED_BUDGET } = {}) {
  * @param {object} options 见 store.buildContext；额外支持
  *   recallArchive：是否在长期档案上召回（features.memoryV2）
  *   recallBudget：召回段 token 预算
- *   sharedPool：是否注入共享池里的公开事实（features.memoryV2）
- *   sharedBudget：公开段 token 预算
  */
 function recall(store, options = {}) {
   if (!store || typeof store.buildContext !== 'function') {
@@ -114,8 +87,7 @@ function recall(store, options = {}) {
   const mem = store.buildContext(options);
   const parts = partsOf(mem);
   const out = { ...mem, schema: 'memory-v2', parts };
-  // 提示词末尾那句声明先摘掉，最后按「这次到底注入了什么」重新生成一份。
-  // 不摘的话，加了共享池之后它还写着「这些只来自当前这个聊天」，等于骗模型。
+  // 提示词末尾那句声明先摘掉，拼上召回段后再补回末尾，避免出现两次。
   const baseBlock = String(mem.block || '').split(MEMORY_SCOPE_NOTICE).join('').trim();
 
   if (options.recallArchive && options.key && options.query) {
@@ -137,27 +109,6 @@ function recall(store, options = {}) {
     }
   }
 
-  if (options.sharedPool && options.key) {
-    try {
-      const { records } = store.sharedFor(options.key, {
-        uid: options.uid,
-        isGroup: options.isGroup,
-        mentionedNames: options.mentionedNames,
-      });
-      const section = renderShared(records, { budget: options.sharedBudget || SHARED_BUDGET });
-      if (section.text) {
-        const current = String(out.block || '').split(MEMORY_SCOPE_NOTICE).join('').trim();
-        out.block = (current ? `${current}\n\n` : '') + section.text + '\n\n'
-          + scope.scopeNotice({ hasShared: true, hasPrivate: Boolean(current) });
-        out.parts = { ...out.parts, shared: section.tokens };
-        out.shared = records;
-      }
-    } catch (err) {
-      // 共享池坏了也只少一段「公开信息」，不能因此毁掉整块记忆
-      out.sharedFailed = true;
-      out.sharedError = String((err && err.message) || err).slice(0, 200);
-    }
-  }
   return out;
 }
 
@@ -169,7 +120,6 @@ function partsOf(mem) {
     mid: Number(m.summaryTokens) || 0,
     long: Number(m.memoryTokens) || 0,
     recall: 0,
-    shared: 0,
     relations: Number(m.relationsTokens) || 0,
   };
 }
@@ -186,35 +136,17 @@ function ingest(store, key, message) {
 }
 
 /**
- * 升：episode 关闭时把这段转成中期摘要，并按规则提升到长期。
- * 接线在 PR5（切换 PR）；现在显式返回 skipped，免得调用方以为已经写进去了。
+ * 占位（未实现）：episode 关闭时把这段转成中期摘要，并按规则提升到长期。
+ * 真正的摘要在 store.rotateIfNeeded / startupRecovery 等路径完成；这里显式返回
+ * skipped，免得调用方以为已经写进去了。生产调用方不要使用。
  */
 function consolidate() {
   return { skipped: true, reason: 'not_implemented' };
 }
 
-/** 降级 / 删除：PR5 之后接 record.capRecords + 档案 prune */
+/** 占位（未实现）：降级 / 删除，将来接 record.capRecords + 档案 prune。生产调用方不要使用。 */
 function forget() {
   return { skipped: true, reason: 'not_implemented' };
-}
-
-/**
- * 晋升一条事实到共享池。显式操作，不在聊天热路径上。
- * 返回 {ok, reason?}：被黑名单拒绝时 reason 会说明原因，方便调用方给用户提示。
- */
-function promoteFact(store, key, uid, target, opts) {
-  if (!store || typeof store.promoteFact !== 'function') {
-    throw new TypeError('memory.promoteFact 需要 Store 实例');
-  }
-  return store.promoteFact(key, uid, target, opts);
-}
-
-/** 撤销公开：只删共享池副本，聊天里的源记录不动 */
-function revokeShared(store, uid, id) {
-  if (!store || typeof store.revokeShared !== 'function') {
-    throw new TypeError('memory.revokeShared 需要 Store 实例');
-  }
-  return store.revokeShared(uid, id);
 }
 
 /**
@@ -229,20 +161,15 @@ module.exports = {
   FORMAT_VERSION: formatVersion.FORMAT_VERSION,
   RECALL_BUDGET,
   RECALL_TOP_K,
-  SHARED_BUDGET,
   record,
   search,
-  scope,
   leakGuard,
   formatVersion,
   recall,
   ingest,
   consolidate,
   forget,
-  promoteFact,
-  revokeShared,
   guardReply,
   partsOf,
   renderRecall,
-  renderShared,
 };

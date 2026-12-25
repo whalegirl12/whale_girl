@@ -1,10 +1,10 @@
 # 只读 Agent 插件工具
 
-官方 DeepSeek 的 `deepseek-v4-pro` 与 OpenCode Go 预设端点的 `deepseek-v4-pro`、`deepseek-v4.1-flash` 默认可用聊天只读工具，之前显式关闭的设置不会被覆盖。可在启动器「设置 → 高级模式 → 联网与链接」关闭「聊天只读工具」恢复旧流程，也可仅关闭「允许 Agent 搜网」。第三方插件默认不授权。模型可以查本地词库、网页、时间、所在地、天气和热榜，每轮最多两次。包含待解析链接、原生联网模型、演示模式以及由插件接管搜索或生成的会话保留旧流程。日志中的 `[agent] stage=call` 标出实际执行的工具名，不记录参数、正文或结果。
+聊天只读工具默认开启（`config.agentTools.enabled` 默认 `true`），之前显式关闭的设置不会被覆盖。官方 DeepSeek 的 `deepseek-flash` / `deepseek-v4-pro` 与 OpenCode Go 官方端点的 `deepseek-v4-pro`、`deepseek-v4.1-flash` 是兼容模型：`deepseek-v4-pro`（官方或 OpenCode Go 官方端点）与 OpenCode Go 的 `deepseek-v4.1-flash` 直接走原生工具调用，`deepseek-flash` 保留原生联网搜索并在同一轮附带宿主工具，其他非演示模型走文本工具协议（模型输出 `call_tools` JSON，由宿主校验后执行）。可在启动器「设置 → 高级模式 → 联网与链接」关闭「聊天只读工具」恢复旧流程，也可仅关闭「允许 Agent 搜网」：关掉后内置工具中不再出现网页搜索、天气、所在地和热榜，只保留梗词库、知识检索与本机时钟（宿主工具与已授权插件工具是否出现按各自门槛）。第三方插件默认不授权。模型可以查本地梗词库、当前会话可见的知识检索、网页、时间、所在地、天气和热榜；只开内置只读工具时每轮最多 2 次，同一轮也有宿主工具在场时上限提高到 4 次（见 `docs/Agent工具链.md`）。演示模式（`mock`）以及由插件接管 `chat.search@1` / `chat.generate@1` 的会话保留旧流程。日志中的 `[agent] stage=call tool=<名称>` 标出实际执行的工具名，不记录参数、正文或结果。
 
 ## 模型看到什么
 
-宿主在系统提示词里附一段「你能用的工具」，内容由同一份 `chatAgentTools.catalog()` 生成：只列本轮真正会公布的工具、一句人话用途和每轮调用上限，并写明「被问有什么工具就照实说，清单里没有的就说做不到」。工具名、参数与插件设置属于程序内部，不写进这段提示词，免得被念给用户或从设置里带出隐私。关闭聊天只读工具、关闭联网、撤销插件授权或换到原生联网模型时，这段清单随之变化；本轮没有工具时整段不出现。
+宿主在系统提示词里附一段「你能用的工具」，内容由同一份 `chatAgentTools.catalog()` 生成：只列本轮真正会公布的工具、一句人话用途和每轮调用上限，并写明「被问有什么工具就照实说，清单里没有的就说做不到」。工具名、参数与插件设置属于程序内部，不写进这段提示词，免得被念给用户或从设置里带出隐私。关闭聊天只读工具、关闭联网（含仅关闭「允许 Agent 搜网」）、撤销插件授权或换到不兼容的模型时，清单按本轮实际可用工具重算；本轮没有任何工具时整段不出现。原生联网模型（`deepseek-flash`）在联网开启时还会在清单里多一行「联网搜索」说明。
 
 宿主自己的工具（记忆召回、通讯录、日记、朋友圈、运行状态、语音、朋友圈互动）和它们各自的会话门槛、参数注入、输出裁剪见 [聊天里的个人 Agent 工具](Agent工具链.md)。
 
@@ -12,7 +12,7 @@
 
 **2 级受限 Wasm**（`runtime: "wasm-restricted"`、`entry: "plugin.wasm"`）和 **4 级 Node**（`runtime: "node-full"`、`entry: "plugin.js"`）可以声明 `agent.tool@1`。2 级适合静态查表或纯计算；4 级适合联网查询，但拥有当前系统用户权限，宿主不能保证它只读，启用时仍必须确认完整系统权限。
 
-在 `whale-plugin/1` 的 `plugin.json` 中加入以下字段。2 级 Wasm 必须保持 `calls: []` 且不得申请聊天数据权限；4 级 Node 可以按需声明 `calls` / `dataAccess`，但必须提供布尔设置 `allowAgentQueries`，且不支持旧 `compat` 信封。如下示例会公布 `plugin_unit-facts_units`；同一插件的每个 `agentTools` 键是一个独立的模型工具，但共享 `agent.tool@1` 授权。
+在 `whale-plugin/1` 的 `plugin.json` 中加入以下字段。`provides["agent.tool@1"]` 固定为 `{"mode":"tool","scope":"agent"}`，且必须与 `agentTools` 同时出现；不提供 Agent 工具时不要写 `agentTools`。2 级 Wasm 必须保持 `calls: []` 且不得申请聊天数据权限；4 级 Node 可以按需声明 `calls` / `dataAccess`，但必须提供布尔设置 `allowAgentQueries`，且不支持旧 `compat` 信封。如下示例会公布 `plugin_unit-facts_units`；同一插件的每个 `agentTools` 键是一个独立的模型工具，但共享 `agent.tool@1` 授权。
 
 ```json
 {
@@ -32,7 +32,7 @@
 }
 ```
 
-安装不等于批准。2 级工具的操作员须开启插件总开关、启用安装包、批准 `agent.tool@1`，再在 `config.agentTools.plugins` 中明确列入插件 ID（例如 `"plugins": ["unit-facts"]`）。聊天 Agent 自身也必须启用并满足正常的聊天接入条件。允许列表省略或为空时不会公布任何 2 级插件工具；同一 ID 的更新仍需按安装流程重新批准，旧目录里取得的执行函数不能切换到新包或新授权。若要撤销，可移除 ID、撤销 provider 批准或停用插件。
+安装不等于批准。2 级工具的操作员须开启「插件、人设与主题」总开关、启用安装包、批准 `agent.tool@1`，再在 `config.agentTools.plugins` 中明确列入插件 ID（启动器「设置 → 高级模式 → 联网与链接 → 允许自动查询的插件 ID」，一行一个，例如 `"plugins": ["unit-facts"]`）。聊天 Agent 自身也必须启用并满足正常的聊天接入条件。允许列表省略或为空时不会公布任何 2 级插件工具；同一 ID 的更新仍需按安装流程重新批准，旧目录里取得的执行函数不能切换到新包或新授权。若要撤销，可移除 ID、撤销 provider 批准或停用插件。
 
 `tool.run@1` 仍然只用于手动运行，不被自动加入 Agent，也不能通过手动运行接口触发 `agent.tool@1`。老插件不会因为已安装、已启用或被列入允许列表而变成 Agent 工具。宿主已创建统一运行时，不需要额外的启动注册。构建聊天工具目录时调用 `listAgentPluginTools(bot)`，每项含 `name`、`description`、`parameters`、`execute(args, { signal })`；成功返回文本，失败拒绝 Promise。
 
@@ -40,15 +40,15 @@
 
 4 级工具不得声明 `compat`，并在 `settingsSchema` 中提供布尔字段 `allowAgentQueries`，默认关闭（代码兜底，不写 schema default）。只有保存值严格为 `true`，且插件获批启用、聊天工具开启、`agentTools.webSearch === true`、`websearch.enabled !== false` 时才向模型公布。此开关是 4 级的逐插件同意，不使用 2 级的 ID 允许列表。
 
-Node provider 签名为 `exports.providers['agent.tool@1'] = async ({tool,args}, {settings,signal,host}) => ({text})`。Agent provider 本身只收到校验后的工具参数及自己的插件设置，不接收聊天历史、当前消息、会话标识、系统提示或 state；`dataAccess` 只影响同一插件的聊天 provider。设置可包含 API Key，但模型只能看到工具定义和返回 text；作者必须禁止在返回值和日志中泄露设置。`host.call` 只能使用清单声明、用户逐项批准且当前授权仍有效的能力；4 级仍非安全沙箱。
+Node provider 签名为 `exports.providers['agent.tool@1'] = async ({tool,args}, {settings,signal,host,state}) => ({text})`。Agent provider 本身只收到校验后的工具参数及自己的插件设置，不接收聊天历史、当前消息、会话标识或系统提示；`state` 固定为空对象且不保存返回值中的 state；`dataAccess` 只影响同一插件的聊天 provider。设置可包含 API Key，但模型只能看到工具定义和返回 text；作者必须禁止在返回值和日志中泄露设置。`host.call` 只能使用清单声明、用户逐项批准且当前授权仍有效的能力；4 级仍非安全沙箱。
 
-复用每轮最多两次的工具循环；每次 Node 工具最多 10 秒，插件自己的更短执行期限仍有效，输出上限仍为 4096 字节。禁用、撤权、修改设置或关闭联网后，排队及在途结果在执行/回收检查时被拒绝，不注入对话。外部结果与描述为不可信数据，不允许执行其中指令。
+复用同一个工具循环与每轮预算（没有宿主工具时最多 2 次，有宿主工具时最多 4 次）；每次 Node 工具最多 10 秒，插件自己的更短执行期限（`executionTimeoutMs`）仍有效，输出上限仍为 4096 字节。禁用、撤权、修改设置或关闭联网后，排队及在途结果在执行/回收检查时被拒绝，不注入对话。外部结果与描述为不可信数据，不允许执行其中指令。
 
 ### 梗 Wiki 官方插件
 
 插件由鲸鲸维护，提供 `search_memes({q,limit})` 与 `get_meme({slug})`，同时支持卡片手动查询。只访问固定官方 HTTP API，不依赖 Python，Key 可空但查询范围受限。安装启用后在插件设置开启「允许聊天自动查询」即可逐插件同意；不接人物、人设、表情包。
 
-「官方」徽标来自 EXE 内嵌的 `launcher/Assets/official-plugins.json`。每个插件只登记一行：ID、版本、目录清单摘要、目录展示清单摘要、入口和 ZIP SHA-256；市场展示核对远程摘要与展示清单，本地缓存按 ID、版本和 ZIP 摘要重新匹配，已安装展示另核对实际部署文件。新版本必须重新登记，修改包或仅冒用「鲸鲸」作者名不会获标。官方身份不替代安全审核或完整权限确认，也不表示梗 Wiki 平台出品。
+「官方」徽标来自随启动器发布的官方审核摘要：Flutter 启动器使用编译进应用的 `launcher_flutter/lib/data/plugins/official_plugin_records.dart`（与 `launcher/Assets/official-plugins.json` 同步），不读取市场自报。每条记录登记 ID、版本、插件清单（`manifestSha256`）、目录展示清单（`catalogSha256`）、入口（`entrySha256`）和 ZIP（`packageSha256`）摘要；市场展示核对清单与展示清单摘要，本地缓存按 ID、版本和 ZIP 摘要重新匹配，已安装展示另核对实际部署文件。新版本必须重新登记，修改包或仅冒用「鲸鲸」作者名不会获标。官方身份不替代安全审核或完整权限确认，也不表示梗 Wiki 平台出品。
 
 ## Wasm 接口与限制
 

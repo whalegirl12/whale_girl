@@ -50,7 +50,28 @@ void main() {
             }
           };
         case 'GET /api/reminders':
-          result = {'ok': true, 'items': <dynamic>[]};
+          result = {
+            'ok': true,
+            'items': [
+              {
+                'id': 'reminder-1',
+                'wxid': 'friend@chatroom',
+                'name': '测试群',
+                'text': '提醒内容',
+                'dueAt': 1766400000000,
+                'status': 'failed',
+                'error': '发送失败原因',
+              }
+            ]
+          };
+        case 'GET /api/wechat/contacts':
+          result = {
+            'ok': true,
+            'contacts': [
+              {'wxid': 'friend@chatroom', 'name': '测试群', 'isGroup': true},
+              {'wxid': 'friend-id', 'name': '普通联系人', 'isGroup': false},
+            ]
+          };
         case 'POST /api/config':
           patch = (jsonDecode(request.body) as Map<String, dynamic>)['patch']
               as Map<String, dynamic>;
@@ -88,6 +109,14 @@ void main() {
     expect(find.text('只找主人'), findsOneWidget);
     expect(find.text('允许定时关心群聊'), findsOneWidget);
     expect(find.text('允许主动找别人'), findsOneWidget);
+    await tester.ensureVisible(find.text('从联系人中选择群聊'));
+    await tester.tap(find.text('从联系人中选择群聊'));
+    await tester.pumpAndSettle();
+    expect(find.text('测试群'), findsOneWidget);
+    expect(find.text('普通联系人'), findsNothing);
+    await tester.tap(find.text('测试群'));
+    await tester.tap(find.text('选择'));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('保存群聊开话题'));
     await tester.tap(find.text('保存群聊开话题'));
     await tester.pumpAndSettle();
@@ -101,9 +130,17 @@ void main() {
       '14:00-23:00',
     ]);
     expect(patch!['groupIdle.groups'], [
+      'friend@chatroom',
       'group-a@chatroom',
       'group-b@chatroom',
     ]);
+    await tester.ensureVisible(find.text('提醒列表'));
+    expect(find.text('目标：测试群'), findsOneWidget);
+    expect(find.text(formatLocalDateTime(1766400000000, milliseconds: true)),
+        findsOneWidget);
+    expect(find.textContaining('1766400000000'), findsNothing);
+    expect(find.text('发送失败'), findsOneWidget);
+    expect(find.text('错误：发送失败原因'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

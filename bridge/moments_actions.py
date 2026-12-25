@@ -53,6 +53,19 @@ def _open_moments(moment, log=None):
     拿不到前台不直接放弃：先让 UIA 去点导航，找不到再交给 find_moment 报错。
     """
     _bring_foreground(moment)
+    # 控件树可能在「发现」页被误判成空壳而按热键关掉；树坏着就切不了朋友圈，
+    # 先确保树可用，再切页。
+    try:
+        import uia_boot
+        gui = getattr(getattr(moment, '_wx', None), '_gui', None)
+        hwnd = int(getattr(gui, 'main_hwnd', 0) or 0)
+        if hwnd and uia_boot.tree_state(hwnd, timeout=0.6) != 'ok':
+            res = uia_boot.ensure(prefer_hwnd=hwnd, log=log)
+            if log:
+                log('朋友圈互动：UIA 树状态=%s → %s' % (
+                    uia_boot.tree_state(hwnd, timeout=0.6), 'ok' if (res or {}).get('ok') else 'fail'))
+    except Exception:
+        pass
     try:
         opened = bool(moment._wx.SwitchToMoments())
     except Exception:
@@ -111,6 +124,23 @@ def perform(moment, action, query, log=None):
     item = moment.find_moment(publisher=publisher, keyword=keyword, db=db, max_screens=MAX_SCREENS)
     trace('朋友圈互动：定位=%s' % ('found' if item is not None else 'not_found'))
     if item is None:
+        # 一次都没找到：可能是上一次操作留下浮层/评论框把动态挡住了，或不在朋友圈页。
+        # 先记下能读到多少条可见动态（0 条 = 控件树被挡住/不在朋友圈页），再回朋友圈重找一次。
+        try:
+            visible = moment._read_visible_items(refresh=True) or []
+            trace('朋友圈互动：定位失败时可见动态=%d' % len(visible))
+        except Exception as exc:
+            trace('朋友圈互动：定位失败且读不到可见动态 type=%s' % type(exc).__name__)
+        try:
+            import time as _time
+            moment._wx.SwitchToMoments()
+            _bring_foreground(moment)
+            _time.sleep(0.6)
+            item = moment.find_moment(publisher=publisher, keyword=keyword, db=db, max_screens=MAX_SCREENS)
+            trace('朋友圈互动：重定位=%s' % ('found' if item is not None else 'not_found'))
+        except Exception:
+            pass
+    if item is None:
         return note('target_not_found')
 
     item._ensure_parsed()
@@ -127,6 +157,9 @@ def perform(moment, action, query, log=None):
     if action in ('like', 'unlike'):
         resp = moment.Like(item, cancel=action == 'unlike', max_retry=MAX_RETRIES)
     elif action == 'comment':
+        permission = query.get('_permission_allowed')
+        if query.get('autoComment') and (not callable(permission) or permission() is not True):
+            return note('permission_denied')
         resp = moment.Comment(item, query['content'], max_retry=MAX_RETRIES)
     else:
         resp = moment.ReplyComment(item, reply_to=query['replyTo'], content=query['content'])
@@ -134,5 +167,19 @@ def perform(moment, action, query, log=None):
     if _success(resp):
         trace('朋友圈互动：%s 结果=ok' % action)
         return True
-    trace('朋友圈互动：%s 结果=failed' % action)
+    detail = ''
+    try:
+        if isinstance(resp, dict):
+            detail = str(resp.get('message') or resp.get('status') or '')
+        else:
+            detail = str(getattr(resp, 'message', '') or getattr(resp, 'msg', '') or '')
+    except Exception:
+        detail = ''
+    # 失败原因只用于本机排障：命中本次的昵称/关键词/评论内容一律打码再截断。
+    for secret in (publisher, keyword, query.get('content'), query.get('replyTo')):
+        secret = str(secret or '').strip()
+        if secret:
+            detail = detail.replace(secret, '*')
+    detail = detail.replace('\r', ' ').replace('\n', ' ')[:80]
+    trace('朋友圈互动：%s 结果=failed reason=%s' % (action, detail or 'unknown'))
     return note(_failure_code(action))

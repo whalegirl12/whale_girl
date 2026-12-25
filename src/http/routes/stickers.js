@@ -11,6 +11,9 @@
  *
  * 排队/领取/回执走宿主能力（runtime.capabilities.invokeHost）；读盘、缩略图、
  * 上传、资源管理器这些传输层动作留在路由里。
+ * 本机管理豁免（M-12）：这些停留在路由里的直调操作（含 status 扫描、importPresets、删图、
+ * 分类目录、上传、open-folder）是有意例外，边界与取舍见
+ * docs/统一调度规范.md「本机管理路由的直调豁免清单」。
  */
 
 const fs = require('node:fs');
@@ -22,7 +25,7 @@ const stickers = require('../../adapters/stickers');
 const meanings = require('../../adapters/stickerMeanings');
 const packRequest = require('../../services/stickerPackManagement');
 const semanticRequest = require('../../services/stickerManagement');
-const { json, readBody, MIME } = require('../protocol');
+const { json, readBody, MIME, BODY_LIMITS } = require('../protocol');
 const { isLoopbackRequest } = require('../security');
 const { hostCall } = require('../../services/features/hostCall');
 
@@ -72,7 +75,7 @@ module.exports = function register(router) {
     }
 
     if (method === 'POST' && /^\/api\/stickers\/(meaning|recognize|match|rescan)$/.test(pathname)) {
-      return readBody(req, 64 * 1024)
+      return readBody(req, BODY_LIMITS.stickerSemantic)
         .then(body => semanticRequest(service, generation, pathname.split('/').pop(), body || {}))
         .then(payload => json(res, 200, { ok: true, ...payload }));
     }
@@ -80,7 +83,7 @@ module.exports = function register(router) {
     const packAction = /^\/api\/stickers\/packs\/(catalog|list|preview|install|export|enable|uninstall|rebuild)$/.exec(pathname);
     if (method === 'POST' && packAction) {
       const large = ['install', 'preview'].includes(packAction[1]);
-      return readBody(req, large ? 22 * 1024 * 1024 : 256 * 1024)
+      return readBody(req, large ? BODY_LIMITS.stickerPackLarge : BODY_LIMITS.stickerPackSmall)
         .then(body => packRequest(service, generation, packAction[1], body || {}))
         .then(payload => json(res, 200, { ok: true, ...payload }));
     }
@@ -245,6 +248,7 @@ module.exports = function register(router) {
 
     if (pathname === '/api/stickers/upload' && method === 'POST') {
       return (async () => {
+        // 单次最多 MAX_UPLOAD_FILES 张，每张按 MAX_UPLOAD_BYTES 校验；这里按文件内存上限留足 Base64 膨胀余量。
         const body = await readBody(req, Math.ceil(stickers.MAX_FILE_BYTES * 4 / 3) + 1024 * 1024);
         // 上传大文件期间开关可能被关掉
         service.requireEnabled();

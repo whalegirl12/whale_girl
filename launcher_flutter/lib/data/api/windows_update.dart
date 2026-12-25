@@ -116,7 +116,7 @@ class WindowsUpdate {
           'https://ghfast.top/'
         ]) {
           try {
-            progress(name == this.name ? '正在下载完整包…' : '正在下载精简包…');
+            progress(prefix.isEmpty ? '正在连接官方下载源…' : '正在切换备用下载源…');
             final response = await _open('$prefix$base/$name');
             final total = response.contentLength;
             var received = 0;
@@ -130,7 +130,11 @@ class WindowsUpdate {
                   throw const FormatException('安装包过大');
                 }
                 if (total != null && total > 0) {
-                  progress('正在下载 ${(100 * received / total).floor()}%');
+                  progress(
+                      '正在下载 ${(100 * received / total).floor().clamp(0, 100)}%（${(received / 1048576).toStringAsFixed(1)} / ${(total / 1048576).toStringAsFixed(1)} MB）');
+                } else {
+                  progress(
+                      '正在下载 ${(received / 1048576).toStringAsFixed(1)} MB（总大小未知）');
                 }
                 return chunk;
               }));

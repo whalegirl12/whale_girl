@@ -24,4 +24,14 @@ function messageProjection(row) {
   return { role: row.role === 'assistant' ? 'assistant' : 'user', text: text(row.text, 16000), ts: Number(row.ts) || 0 };
 }
 
-module.exports = { error, text, list, oneOf, sessionKey, messageProjection };
+/**
+ * 插件异步任务的归属必须是同一安装、同一 epoch、同一授权代次；
+ * 只看 pluginId 会让同包重装或重新授权后读到/取消上一代任务。
+ */
+function samePluginOwner(item, owner) {
+  return Boolean(item && owner && item.pluginId
+    && item.pluginId === owner.pluginId && item.pluginHash === owner.pluginHash
+    && item.pluginEpoch === owner.pluginEpoch && item.pluginAuthRevision === owner.pluginAuthRevision);
+}
+
+module.exports = { error, text, list, oneOf, sessionKey, messageProjection, samePluginOwner };

@@ -563,7 +563,10 @@ class BackgroundBoundaryTests(SafeFixture):
         module._clear_composer = Mock(side_effect=clear)
         module._input_snapshot = lambda: (123, 1)
         load('bridge/bg_sender.py', '_draft_may_have_changed', module.__dict__)
-        sender.type_text = Mock(side_effect=lambda *_a, **_k: value.update(value='鲸'))
+        def type_probe(*_a, **_k):
+            value['value'] = '鲸'
+            return True, []
+        sender.type_text = Mock(side_effect=type_probe)
         self.assertEqual(module._calibrate_char_mode(sender, 'fixture-room', ('utf16',), Mock()), ('utf16', True))
         self.assertEqual(lag[0], 0)
         module._clear_composer.assert_called_once()

@@ -68,11 +68,13 @@ const admin = {
 
   /** 管理员命令。返回 decision，或 null 表示继续走普通聊天流程。 */
   handleAdmin({ msg, clean, key, state, isMaster, nowMs }) {
+    if (msg.platform !== 'wechat' || msg.chatType !== 'private' || msg.contentSource !== 'text'
+        || msg.replyToName || msg.replyToUserId) return null;
     // 不接受昵称兜底或上游传来的 isMaster 标记作为管理凭据。
     isMaster = isVerifiedOwner(this.config, msg);
     const adminCfg = this.config.admin || {};
     const spell = String(adminCfg.spell || '').trim();
-    const text = String((clean && clean.text) || '').trim();
+    const text = String(msg.text || '').trim();
     this.restoreAdminGrant(key, state, msg, spell, nowMs);
     const say = (msgText, commandType = 'admin') => ({
       action: 'command', commandType, key, msg, atMe: true, reason: 'admin', text: msgText,
@@ -81,20 +83,10 @@ const admin = {
     // 主人身份只是必要条件，真正的凭据是本次运行里验证过的魔咒。
     // 以前的 allowAll 能让任何人在群里改人设/模型，和「必须有魔咒」冲突，已不再参与授权。
     const adminOk = isMaster && this.adminSpellActive(msg, state, nowMs);
-    if (!adminOk) {
-      const looksControl =
-        /(禁言|解禁|静音)/.test(text) ||
-        /^(?:别|不要|停止)(?:再)?(?:在)?\s*.+?群/.test(text) ||
-        /^让\s*.+?群\s*(?:闭嘴|安静)/.test(text) ||
-        /^(?:管理帮助|管理状态|查看状态|状态|重置记忆|清空所有记忆|恢复默认|恢复人设|清空设定|退出管理|结束管理|关闭管理|收起魔咒)$/.test(text) ||
-        /^(?:改名|改名为|改名成|改名字|名字改成|上下文|记忆长度|记忆条数|主动|主动关心|主动找话题|观点|立场|主见|互怼|骂主人|顶嘴|允许顶嘴|长度|字数|颜文字|能力|主动接话|群聊主动接话|演示模式|改模型|换模型|禁言列表|群聊禁言|禁言名单|黑名单)(?:\s|$|[:：])/.test(text);
-      if (looksControl) {
-        return say(spell
-          ? '管理命令需要先在本微信私聊发送管理员魔咒。'
-          : '还没有配置管理员魔咒，请先在启动器「设置」里设置后再用管理命令。', 'admin_hint');
-      }
-      return null;
-    }
+    // 先匹配同一套语法，在各分支产生任何副作用前拦截未授权命令。
+    const hint = () => Array.from(text).length > 80 || /[\r\n]/.test(text) ? null : say(spell
+      ? '管理命令需要先在本微信私聊发送管理员魔咒。'
+      : '还没有配置管理员魔咒，请先在启动器「设置」里设置后再用管理命令。', 'admin_hint');
     const remainingText = '不限时';
 
     // —— 群禁言（让某个群安静） ——
@@ -109,15 +101,17 @@ const admin = {
     // 允许「你/请/帮我」开头，允许「暂时/先」前缀
     const mt = String(text).replace(/^(?:你|请|麻烦|帮我|能不能|可不可以|可以|先|暂时)+/, '').trim();
     if (/^(?:禁言列表|群聊禁言|禁言名单|黑名单)$/.test(text)) {
+      if (!adminOk) return hint();
       const denied = groupDenial();
       if (denied) return denied;
       const list = (this.config.group && this.config.group.mutedGroups) || [];
       return say(list.length ? '当前禁言：' + list.map((x) => (x === '*' ? '所有群' : x)).join('、') : '现在没有禁言的群。');
     }
     if ((mg = mt.match(/^(?:别|不要|停止|暂时不要)(?:再)?(?:在)?\s*(.+?)\s*(?:那个)?群(?:里|中|里面)?\s*(?:说话|发言|说)(?:了|啦|啊|呀|吧|嘛)?[。.!！~～]*$/))
-        || (mg = mt.match(/^(?:禁言|屏蔽)\s*(.+?)$/))
+        || (mg = mt.match(/^(?:禁言|屏蔽|静音(?=\s|\S+群$))\s*(.+?)$/))
         || (mg = mt.match(/^把\s*(.+?)\s*(?:群)?\s*禁言$/))
         || (mg = mt.match(/^让\s*(.+?)\s*(?:群)?\s*闭嘴$/))) {
+      if (!adminOk) return hint();
       const g = String(mg[1]).replace(/[「」"'“”]/g, '').trim();
       if (g) {
         const denied = groupDenial();
@@ -130,6 +124,7 @@ const admin = {
       }
     }
     if (/^(?:所有群禁言|全部群禁言|只在私聊说话)$/.test(text)) {
+      if (!adminOk) return hint();
       const denied = groupDenial();
       if (denied) return denied;
       personaStore.save(this.config, { mutedGroups: ['*'] });
@@ -139,6 +134,7 @@ const admin = {
     // 会被下面单群那条 `(.+?)` 先吞掉（「所有群」被当成群名），全解分支永远走不到。
     if (/^(?:解除所有群禁言|解除所有禁言|取消所有禁言|全部恢复|允许所有群)$/.test(mt)
         || /^(?:解除禁言|取消禁言|解开禁言|解禁)[\s]*(?:(?:所有|全部)(?:个)?(?:群|群聊)?)?[。.!！~～]*$/.test(mt)) {
+      if (!adminOk) return hint();
       const denied = groupDenial();
       if (denied) return denied;
       personaStore.save(this.config, { mutedGroups: [] });
@@ -150,6 +146,7 @@ const admin = {
         || (mg = mt.match(/^解除对\s*(.+?)\s*的?禁言$/))
         || (mg = mt.match(/^让\s*(.+?)\s*(?:群)?\s*(?:可以|能)\s*说话$/))
         || (mg = mt.match(/^(?:恢复|放开)\s*(?!默认|语态|人设)(.+?)\s*(?:群)?\s*(?:说话)?$/))) {
+      if (!adminOk) return hint();
       const denied = groupDenial();
       if (denied) return denied;
       const g = String(mg[1]).replace(/[「」"'“”]/g, '').trim();
@@ -163,12 +160,14 @@ const admin = {
     // —— 上下文长度 / 主动与观点开关 ——
     let mm2;
     if ((mm2 = text.match(/^(?:上下文|记忆长度|记忆条数)\s*(\d{1,3})$/))) {
+      if (!adminOk) return hint();
       const n = Math.max(6, Math.min(120, Number(mm2[1])));
       const groupN = Math.min(n, 100);
       personaStore.save(this.config, { historyTurns: n, groupHistoryTurns: groupN });
       return say(`上下文长度改成 ${n} 条（群聊 ${groupN} 条）。`);
     }
     if ((mm2 = text.match(/^上下文\s*(短|中|长)$/))) {
+      if (!adminOk) return hint();
       const map = { 短: 16, 中: 48, 长: 96 };
       const n = map[mm2[1]];
       const groupN = Math.min(n, 100);
@@ -176,16 +175,19 @@ const admin = {
       return say(`上下文调成「${mm2[1]}」：私聊 ${n} 条、群聊 ${groupN} 条。`);
     }
     if ((mm2 = text.match(/^(?:主动|主动关心|主动找话题)\s*(开|打开|关|关闭)$/))) {
+      if (!adminOk) return hint();
       const on = /开/.test(mm2[1]);
       personaStore.save(this.config, { proactive: on });
       return say(on ? '好，会主动关心你、接话题。' : '好，不主动找话题了，你问什么答什么。');
     }
     if ((mm2 = text.match(/^(?:观点|立场|主见)\s*(开|打开|关|关闭)$/))) {
+      if (!adminOk) return hint();
       const on = /开/.test(mm2[1]);
       personaStore.save(this.config, { opinions: on });
       return say(on ? '好，会有自己的看法，也敢不同意你。' : '好，不输出立场，顺着你说。');
     }
     if ((mm2 = text.match(/^(?:互怼|骂主人|顶嘴|允许顶嘴)\s*(开|打开|关|关闭)$/))) {
+      if (!adminOk) return hint();
       const on = /开/.test(mm2[1]);
       personaStore.save(this.config, { masterRoast: on });
       return say(on
@@ -196,12 +198,14 @@ const admin = {
     // —— 长短 / 颜文字 / 能力（微信里直接调，持久保存） ——
     let mm;
     if ((mm = text.match(/^(?:长度|字数)\s*(私聊|群聊)\s*([0-9]{2,4})$/))) {
+      if (!adminOk) return hint();
       const n = Math.max(20, Math.min(600, Number(mm[2])));
       const patch = mm[1] === '私聊' ? { privateMaxChars: n } : { groupMaxChars: n };
       personaStore.save(this.config, patch);
       return say(`${mm[1]}回复上限改成 ${n} 字了。`);
     }
     if (/^回复\s*(短一点|再短点|长一点|再长点)$/.test(text)) {
+      if (!adminOk) return hint();
       const shorter = /短/.test(text);
       const d = this.config.chat;
       const pv = shorter ? Math.max(40, Math.round(d.privateMaxChars * 0.7)) : Math.min(400, Math.round(d.privateMaxChars * 1.3));
@@ -210,10 +214,13 @@ const admin = {
       return say(`好，${shorter ? '短' : '长'}一点：私聊 ${pv} 字、群聊 ${gv} 字。`);
     }
     if ((mm = text.match(/^颜文字\s*(关|少|正常|多)$/))) {
-      personaStore.save(this.config, { emoji: mm[1] });
+      if (!adminOk) return hint();
+      const chance = { 关: 0, 少: 0.12, 正常: 0.3, 多: 0.65 }[mm[1]];
+      personaStore.save(this.config, { emoji: mm[1], emojiChance: chance });
       return say(`颜文字用量：${mm[1]}。`);
     }
     if ((mm = text.match(/^能力\s*(链接|链接阅读|主动接话|群聊主动接话)\s*(开|打开|关|关闭)$/))) {
+      if (!adminOk) return hint();
       const on = /开/.test(mm[2]);
       if (/链接/.test(mm[1])) {
         personaStore.save(this.config, { links: on });
@@ -223,12 +230,14 @@ const admin = {
       return say(`群聊主动接话已${on ? '打开' : '关闭'}。`);
     }
     if (/^(恢复默认|恢复人设|清空设定)$/.test(text)) {
+      if (!adminOk) return hint();
       personaStore.clear(this.config);
       this.logger && this.logger.info('[admin] 人设与能力恢复默认');
       return say('人设和能力的自定义都清空了，恢复默认。');
     }
 
     if (/^(状态|管理状态|查看状态)$/.test(text)) {
+      if (!adminOk) return hint();
       const s = this.store.summary();
       const mock = this.llm.isMock;
       const muted = this.config.group.mutedGroups || [];
@@ -243,9 +252,11 @@ const admin = {
       );
     }
     if (/^(管理)?帮助$/.test(text)) {
+      if (!adminOk) return hint();
       return say('管理员命令：\n' + adminCommandList().join('\n'));
     }
     if (/^演示模式\s*(开|打开|关|关闭|关掉)$/.test(text)) {
+      if (!adminOk) return hint();
       const on = /开/.test(text);
       try { saveSettings(this.config, { mock: on }); } catch { /* 测试环境无路径 */ }
       this.llm.reload();
@@ -254,6 +265,7 @@ const admin = {
     }
     const m = text.match(/^(?:改模型|换模型|模型)\s+([A-Za-z0-9._\-\/:]{2,60})$/);
     if (m) {
+      if (!adminOk) return hint();
       const model = m[1];
       // deepseek-* 自动切到 DeepSeek 官方接口，qwen-* 切回百炼，省得还要单独改服务商
       const lower = model.toLowerCase();
@@ -283,6 +295,7 @@ const admin = {
     if (pm) {
       const target = providerAlias[pm[1].toLowerCase()] || providerAlias[pm[1]];
       if (target) {
+        if (!adminOk) return hint();
         const preset = { deepseek: ['https://api.deepseek.com', 'deepseek-flash'], qwen: ['https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen3.8-flash'], zhipu: ['https://open.bigmodel.cn/api/paas/v4', 'glm-4.7-flash'], siliconflow: ['https://api.siliconflow.cn/v1', 'deepseek-ai/DeepSeek-V4.1-Flash'], ollama: ['http://127.0.0.1:11434/v1', 'qwen3:8b'] }[target];
         try { saveSettings(this.config, { provider: target, baseUrl: preset[0], model: preset[1], mock: false }); } catch { /* ignore */ }
         this.llm.reload();
@@ -294,6 +307,7 @@ const admin = {
       }
     }
     if (/^(?:群聊)?主动接话\s*(开|打开|关|关闭|关掉)$/.test(text)) {
+      if (!adminOk) return hint();
       const on = /开/.test(text);
       // 以前只改内存（this.config.group.freeChat = on），重启就丢；
       // 照「能力 主动接话」的写法补落盘（M24）
@@ -308,13 +322,16 @@ const admin = {
       const raw = text.slice(rename[0].length).replace(/^\s*[:：]?\s*/, '');
       const name = String(raw).replace(/^[「『"'“”]+|[」』"'“”]+$/g, '').replace(/[。.!！~～\s]+$/, '').trim();
       if (!name || name.length > 20 || /[\r\n]/.test(name) || /^(?:了|吧|吗|呢|啊|呀|啦|嘛|哦|么)$/.test(name)) {
+        if (!adminOk) return null;
         return say('没听清新名字。直接发「改名 小鱼」这样，1~20 个字。', 'rename_invalid');
       }
+      if (!adminOk) return hint();
       personaStore.save(this.config, { name });
       this.logger && this.logger.info('[admin] 改名：' + textMeta(name));
       return say(`好，以后我就叫「${name}」了。群里的 @ 判定会在配置热更新后跟上。`);
     }
     if (/^重置记忆$/.test(text)) {
+      if (!adminOk) return hint();
       if (!isMaster) return say('只有已绑定发送者 ID 的主人才能清空记忆。', 'permission_denied');
       const ok = this.store.resetSession(key);
       if (!ok) {
@@ -324,14 +341,13 @@ const admin = {
       return say('这个聊天的记忆已清空。');
     }
     if (/^清空所有记忆$/.test(text)) {
+      if (!adminOk) return hint();
       if (!isMaster) return say('只有已绑定发送者 ID 的主人才能清空记忆。', 'permission_denied');
       this.store.resetAll();
       return say('所有聊天的记忆已清空。');
     }
-    if (/禁言|群.*(别说|不要|安静)|不要在.*群/.test(text)) {
-      return say('这句我没听明白。改成「禁言 鼠标」或者「别在鼠标群说话」试试。');
-    }
     if (/^(退出管理|结束管理|关闭管理|收起魔咒)$/.test(text)) {
+      if (!adminOk) return hint();
       this._adminSpellGrants.delete(state);
       this._adminGrantsByKey.delete(key);
       state.adminUntil = 0;

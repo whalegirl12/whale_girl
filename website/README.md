@@ -4,7 +4,7 @@
 
 ## AI 插件创作入口
 
-插件市场列表前展示官方 `whale-plugin-author`、安装与制作提示词和作者入门链接。正式源在 `Banan1cee/whale-girl-plugins/scripts/skills/whale-plugin-author`；官网不复制维护 skill，不在浏览器执行下载安装。`author-skill.js` 只增强复制，拒绝剪贴板权限时选中原文并提示手动复制；没有 JavaScript 仍可阅读。入口不计入插件数量或筛选结果。
+插件市场列表前展示官方 `whale-plugin-author`、安装与制作提示词和作者入门链接。正式源为 `Muzi0336/WG-plugins` 仓库的 `scripts/skills/whale-plugin-author`，当前作者 Skill 1.4.0 覆盖功能插件、Schema 1 主题与表情资源包（具体以安装后的 `SKILL.md` 版本为准）；官网不复制维护 skill，不在浏览器执行下载安装。入口文案与安装命令以 `scripts/build-website.js` 的 `pluginAuthorEntry()` 为准，作者入门链接指向仓库 `docs/插件作者入门.md`。`author-skill.js` 只增强复制，拒绝剪贴板权限时选中原文并提示手动复制；没有 JavaScript 仍可阅读。入口不计入插件数量或筛选结果。
 
 ## 修改指南
 
@@ -24,11 +24,15 @@
 - `images/`：网页用图片副本，原图保留在仓库原位置，不要反向覆盖原图。
 - `fonts/`：本地 Noto Sans SC（思源黑体体系）400 / 500 / 600 字重及 OFL 许可。字体按当前页面文案和 ASCII 字符子集化；新增中文文案时需重新生成子集，否则新增字会使用系统后备字体。
 
-- `scripts/fetch-website-data.js` 完整分页读取 GitHub Releases，并固定插件市场 `main` 的一个 commit，读取 `index.json`、`index-v2.json`、`index-v3.json`、`index-v4.json`、`index-personas.json`。缺失或异常时终止部署，不把失败当作空市场发布。
-- `scripts/build-website.js` 生成 `downloads/`、每版详情、`plugins/`、每插件详情、`support/`、`support/transparency/` 与 `team/`，同时生成 sitemap 和 robots。首页版本区沿用 `scripts/render-website-releases.js`。
-- 下载历史只包含真实 Release，草稿不可见，预览版明确标注。旧版页面不能链接 `releases/latest`；只展示该版实际存在的资产、大小与 GitHub 提供的 SHA-256（如有）。插件 ZIP 固定到目录快照 commit。
-- API 3 与 API 4 的能力说明分开。JavaScript API 4 必须使用独立目录、最低客户端不低于 4.1.2、声明 `system.full`；详情页明确完整系统权限、非沙箱、默认实验总闸关闭和逐插件授权。所需客户端尚未发布时显示开发测试提示，不把 main 上的实现冒充正式发行。
-- GitHub Pages 使用 `.github/workflows/pages.yml` 自动生成与部署。每小时第 13、43 分钟刷新，正式发行和手动触发仍可用。首页和打赏公示页共用爱发电公开榜单的昵称和同步时间，请求失败时沿用上次成功发布的快照。打赏公示页有经人工核对的逐笔记录时才显示金额、统计和筛选表格。
+- `scripts/fetch-website-data.js` 完整分页读取 GitHub Releases，并固定插件市场仓库 `Muzi0336/WG-plugins` 的 `main` 一个 commit，读取 `index-v5.json`（功能插件，条目为 `manifest` + `package` 嵌套结构）与 `index-personas.json`（人设预设）。仅当 `index-v5.json` 返回 404（市场尚未发布该目录）时允许以空功能插件目录继续发布人设；`index-v5.json` 的其他请求失败、格式损坏或 `manifest`/`package` 不完整都会终止部署，不把失败当作空市场发布。
+- `scripts/build-website.js` 生成 `downloads/`、每版详情、`plugins/`（功能插件与人设预设目录）、每插件详情、`support/`、`support/transparency/` 与 `team/`，同时生成 sitemap 和 robots。首页版本区沿用 `scripts/render-website-releases.js`。
+- 下载历史只包含真实 Release，草稿不可见，预览版明确标注。旧版页面不能链接 `releases/latest`；只展示该版实际存在的资产、大小与 GitHub 提供的 SHA-256（如有）。目录条目中的 ZIP 下载地址固定到本次目录快照 commit。
+- 插件市场以当前 Flutter 启动器的统一协议为准，规则见仓库 `docs/插件市场规范.md`、`docs/插件作者入门.md`、`docs/主题.md` 与 `docs/表情包制作与分享.md`。功能插件使用 `whale-plugin/1` 清单，分为 1–4 级：1–3 级在独立子进程中运行受限 Wasm，只能通过 `whale_plugin`（兼容别名 `whale`）的字节接口读写 JSON，没有文件、网络、进程或宿主调用权限；2 级可用于只读 Agent 工具；3 级声明聊天类扩展点或申请读取聊天内容时需单独确认聊天数据访问；4 级 Node 以当前系统用户权限运行，可读写文件、访问网络或启动进程，不是沙箱，清单中的 `calls` 与 `dataAccess` 只约束经宿主 SDK 发起的调用及宿主提供的数据。
+- 授权与开关：功能插件、人设包和主题共用「插件、人设与主题」总开关（默认关闭）；表情资源包使用独立的「表情包」总开关。安装只保存文件，不等于授权或启用；启用前需开启对应总开关并按等级逐项确认权限，4 级必须确认「授予完整系统权限」。更新同一插件通常保留设置与数据目录，但需要重新启用并重新确认权限；停用即撤销授权，已产生的外部操作不会因此撤回。
+- 主题与资源包：Flutter 启动器支持 Schema 1 主题（`whale-plugin/1` 清单加 `kind: "theme"`，入口为 `theme.json`，通过 `type` 区分纯配色 `light`、局部 HTML `partial` 和完整 HTML `full`；HTML 脚本按声明的权限在宿主原生确认后读写，完整界面仍保留原生窗口与异常恢复入口）和纯数据的表情资源包（`whale-sticker-pack/1`，没有插件等级和代码入口）。按 `docs/主题.md` 的当前限制，正式市场尚未部署本轮 Schema 1 扩展并上架主题，在线安装、在线更新与失败恢复尚未按正式市场流程验收，主题的本地安装、更新与恢复上一版可用。
+- 兼容范围：清单 `minAppVersion` 声明最低客户端；未写 `maxAppVersion` 表示在同一契约代次内跟随最新客户端；需要限制时用 `maxAppVersion` 或 `appCompatibility` 按 `appEpoch` 分段（当前 4.x 宿主为契约代次 1），超出清单版本或代次范围后不会被加载或运行。目录条目带 `MaxAppVersion` 时官网卡片和详情页展示兼容区间；`AppCompatibility` 目前只做校验并随抓取数据保留，页面仅展示声明的最高版本。4 级插件详情页在所需客户端能力高于当前最新正式版时显示开发测试提示，不把开发中的能力冒充正式发行。
+- 官网抓取范围与审核说明：当前静态插件市场只读取 `index-v5.json` 中的功能插件与 `index-personas.json` 中的人设预设，尚未展示主题或表情资源包目录；`scripts/build-website.js` 的功能插件只接受 `Api: 5`、`Level: 1–4`，人设只接受 `Api: 1`，并拒绝 `Hooks`、`Permissions` 等旧接口字段。页面说明数字签名、摘要校验与模拟测试不构成无毒或实名保证，签名是否对某版本启用及具体检测结果以启动器提示、插件详情与市场 Actions 为准。
+- GitHub Pages 使用 `.github/workflows/pages.yml` 自动生成与部署。保留正式发行事件触发、每日刷新和手动触发；插件市场更新最迟在下一次官网刷新同步。首页和打赏公示页共用爱发电公开榜单的昵称和同步时间，请求失败时沿用上次成功发布的快照。打赏公示页有经人工核对的逐笔记录时才显示金额、统计和筛选表格。直接打开源码 `index.html` 不等于完整生成后的官网。
 - Pages 上传与部署使用包含 run ID 和 attempt 的同一产物名；`scripts/wait-pages-artifact.js` 在上传后最多查询 12 次，确认元数据可见且没有重名后才部署，避免重跑污染。查询失败、过期、重名或等待超时均终止，不删除其他运行的产物。
 
 ### 本地预览
@@ -144,7 +148,7 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 
 ### 资源与许可
 
-- `images/launcher-icon.png` 需与启动器 `launcher/Assets/app.png` 字节一致，同时用于页头、页脚和 favicon。图标原创角色作者为上善无形，本项目图标为二创作品；署名与使用边界见 `docs/NOTICE.md`。
+- `images/launcher-icon.png` 需与 Flutter 启动器 `launcher_flutter/assets/branding/app.png` 字节一致（`tests/website-brand.test.js` 校验），同时用于页头、页脚和 favicon。图标原创角色作者为上善无形，本项目图标为二创作品；署名与使用边界见 `docs/NOTICE.md`。
 - 01 / 02 / 03 角色场景使用项目现有鲸鱼娘素材：`assets/stickers/开心/whale-02078503148a8b78.png`、`assets/stickers/傲娇/whale-05e27f4bea539577.png`、`assets/stickers/傲娇/whale-fc820657b91d8fa7.png`。在 `website/images/` 保存 WebP 网页副本（共约 197 KiB），原图未修改。
 - 不引入未授权字体、图片、视频或第三方脚本；新增外部素材需先确认许可证并补充署名。
 - 团队与致谢头像为对应 GitHub 个人资料头像的本地快照，保存在 `images/team/`，仅用于对应成员身份展示，不作为可再分发的通用素材。成员名称、职责和寄语来自团队确认；不公开提交邮箱。
@@ -161,7 +165,3 @@ node scripts/verify-website.js artifacts/website-preview "C:\Program Files\Googl
 ### 隐私
 
 网站不收集访客数据；仅在浏览器 localStorage 保存主题和动态效果偏好。筛选和排序在浏览器本地进行，字体、图片与头像随官网托管。跳转 GitHub、各支持渠道等外站后适用对应网站的隐私规则；站内公开打赏数据经人工筛选和同意核对。
-
-## 安卓公开测试入口
-
-首页链接指向下载中心的 Android 区块。测试 APK 独立发布到 whalegirl12/whale_girl_android，桌面正式版本和更新源保持独立。安卓发版后先核对两个 APK 均可公开下载，再更新 scripts/build-website.js 中的 androidDownload 版本和 tests/website-hub.test.js 的链接断言。

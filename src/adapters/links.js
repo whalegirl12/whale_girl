@@ -248,7 +248,7 @@ function fetchUrl(urlString, { timeoutMs = 6000, maxBytes, redirects = 4, allowP
 }
 
 let activeParsers = 0;
-function parsePageBounded(html, url, { timeoutMs, signal }) {
+function parsePageBounded(html, url, { timeoutMs, signal, articleLimit = 1200 }) {
   if (signal?.aborted) return Promise.resolve({ error: 'aborted' });
   if (activeParsers >= 2) return Promise.resolve({ error: 'parse_busy' });
   return new Promise(resolve => {
@@ -266,7 +266,7 @@ function parsePageBounded(html, url, { timeoutMs, signal }) {
     activeParsers += 1;
     try {
       worker = new Worker(path.join(__dirname, 'linkPageWorker.js'), {
-        workerData: { html, url }, resourceLimits: { maxOldGenerationSizeMb: 32 },
+        workerData: { html, url, articleLimit }, resourceLimits: { maxOldGenerationSizeMb: 32 },
       });
       worker.once('message', finish);
       worker.once('error', () => finish({ error: 'parse_failed' }));
@@ -278,7 +278,7 @@ function parsePageBounded(html, url, { timeoutMs, signal }) {
 }
 
 /** 从 HTML 里抽标题/摘要/文章正文 */
-function parsePage(html, finalUrl) {
+function parsePage(html, finalUrl, articleLimit = 1200) {
   const raw = String(html || '');
   const meta = readMeta(raw);
   let title = pickMeta(meta, ['og:title', 'twitter:title']);
@@ -300,9 +300,9 @@ function parsePage(html, finalUrl) {
       guard += 1;
       const text = stripTags(pm[1]);
       if (text.length >= 12) paras.push(text);
-      if (paras.join('').length > 1200) break;
+      if (paras.join('').length > articleLimit) break;
     }
-    article = paras.join('\n').slice(0, 1200);
+    article = paras.join('\n').slice(0, articleLimit);
   }
   if (!description && article) description = article.slice(0, 160);
 
@@ -311,7 +311,7 @@ function parsePage(html, finalUrl) {
     kind: kindOf(finalUrl),
     title: title.slice(0, 120),
     description: description.slice(0, 240),
-    article: article.slice(0, 1200),
+    article: article.slice(0, articleLimit),
   };
 }
 
@@ -395,4 +395,4 @@ function formatForPrompt(info) {
 }
 
 module.exports = {
-  isPrivateHost, extractUrls, fetchUrl, describeLink, parsePage, formatForPrompt, kindOf, stripTags, decodeEntities, cleanVideoDesc };
+  isPrivateHost, extractUrls, fetchUrl, parsePageBounded, describeLink, parsePage, formatForPrompt, kindOf, stripTags, decodeEntities, cleanVideoDesc };

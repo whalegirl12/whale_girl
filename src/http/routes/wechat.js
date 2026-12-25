@@ -32,10 +32,10 @@ module.exports = function register(router) {
     const contact = found?.contact;
     const { allowed, reason } = sendAllowed(runtime.config, {
       chatId: id,
-      names: [name, contact?.name, contact?.remark],
+      names: [name, contact?.name, contact?.remark, contact?.label],
       isGroup: /@chatroom$/i.test(id) || contact?.isGroup === true,
       platform: 'wechat',
-    });
+    }, runtime.contacts || null);
     return json(res, 200, { ok: true, allowed, reason });
   });
 

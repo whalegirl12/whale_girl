@@ -4,7 +4,7 @@ services:
       context: ../../..
       dockerfile: installer/linux/docker/Dockerfile.browser
       args:
-        SELKIES_BASE_IMAGE: ${SELKIES_BASE_IMAGE:-ghcr.io/selkies-project/selkies/base@sha256:8a890be941b2f6413db3c8f6b7625d1bebd53298c6679dfc8f88e1b216c631ea}
+        SELKIES_BASE_IMAGE: ${SELKIES_BASE_IMAGE:-ghcr.io/selkies-project/selkies/base@sha256:2edc2717159df817fb7ed8328002e944cdcc58dfbfb6434e2e5fd34f52e45a3d}
         WECHAT_DEB_URL: ${WECHAT_DEB_URL:-https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb}
         WECHAT_DEB_SHA256: ${WECHAT_DEB_SHA256:-d5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b}
     image: ${WHALE_IMAGE:-whale-girl:browser-local}
@@ -22,6 +22,7 @@ services:
       PGID: ${PGID:-1000}
       WHALE_LINUX_PROFILE: server-browser
       WHALE_LINUX_BROWSER_DESKTOP: "1"
+      WHALE_AUTO_LOGIN: "1"
       WHALE_STREAM_MANAGER: supervisor
       WHALE_CONSOLE_HOST: "0.0.0.0"
       WHALE_CONSOLE_PORT: "8788"

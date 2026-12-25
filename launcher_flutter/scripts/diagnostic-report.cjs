@@ -23,6 +23,19 @@ function collect(root, input = {}) {
   const settings = readJson(path.join(data,'settings.json'));
   registerSecrets(config); registerSecrets(settings); registerSecrets(process.env);
   const files = {'info.txt': 'Flutter 启动器诊断包\n' + new Date().toISOString() + '\n原文：' + (input.includeRaw === true ? '已明确选择' : '不包含')};
+  if (input.status && typeof input.status === 'object') {
+    files['status-redacted.json'] = JSON.stringify(mask(input.status), null, 2);
+  }
+  if (typeof input.doctor === 'string') files['doctor.txt'] = text(input.doctor);
+  files['report.json'] = JSON.stringify(mask({
+    schemaVersion: 1,
+    capturedAt: new Date().toISOString(),
+    platform: process.platform,
+    node: process.version,
+    includeRaw: input.includeRaw === true,
+    statusAvailable: Boolean(input.status),
+    doctorIncluded: typeof input.doctor === 'string',
+  }), null, 2);
   if (config) files['config-redacted.json'] = JSON.stringify(mask(config),null,2);
   if (settings) files['settings-redacted.json'] = JSON.stringify(mask(settings),null,2);
   files['logs/launcher-session.log'] = text(input.logs || '');

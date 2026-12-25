@@ -146,8 +146,9 @@ test('主动搭话默认只找主人：不进群、不找别人', async () => {
   );
   const inst = await startServer({ root: dir, env: { WHALE_LOG_FILE: '' }, port: 0, openBrowser: false });
   try {
+    const headers = { 'x-bot-token': inst.runtime.gateways.get('wechat').options.inboundToken, 'x-whale-bridge': '1' };
     // 3.9 起目标由白名单决定，不再靠调用方传 chat
-    const master = await (await fetch(`${inst.url}/api/care/due?last=0&sentToday=0`)).json();
+    const master = await (await fetch(`${inst.url}/api/care/due?last=0&sentToday=0`, { headers })).json();
     assert.equal(master.due, true, '主人私聊该发');
     assert.equal(master.target.wxid, 'wxid_master_1');
     assert.equal(master.target.kind, 'master');
@@ -157,7 +158,7 @@ test('主动搭话默认只找主人：不进群、不找别人', async () => {
     assert.match(master.reason, /ok/, '主人优先');
 
     // 白名单里只有群 + 非主人：三个开关全关 → 一个都发不出去，并给出原因
-    const onlyFiltered = await (await fetch(`${inst.url}/api/care/due?last=0&sentToday=0`)).json();
+    const onlyFiltered = await (await fetch(`${inst.url}/api/care/due?last=0&sentToday=0`, { headers })).json();
     assert.equal(onlyFiltered.due, true, '主人还在名单里，仍然能发');
   } finally {
     await inst.close();
@@ -178,7 +179,8 @@ test('打开 care.allowGroups 后才允许群聊', async () => {
   );
   const inst = await startServer({ root: dir, env: { WHALE_LOG_FILE: '' }, port: 0, openBrowser: false });
   try {
-    const group = await (await fetch(`${inst.url}/api/care/due?last=0&sentToday=0&chat=12345%40chatroom`)).json();
+    const headers = { 'x-bot-token': inst.runtime.gateways.get('wechat').options.inboundToken, 'x-whale-bridge': '1' };
+    const group = await (await fetch(`${inst.url}/api/care/due?last=0&sentToday=0&chat=12345%40chatroom`, { headers })).json();
     assert.equal(group.due, true, '显式允许后才发群');
   } finally {
     await inst.close();

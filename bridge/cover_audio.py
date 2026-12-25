@@ -302,7 +302,7 @@ def deliver(root, cover_id, cover_root, cover_artifact, cover_sha256, cover_size
                 "Hwnd": int(hwnd),
             }, handle, ensure_ascii=False)
         process = subprocess.Popen(
-            [sys.executable, "-u", os.path.join(root, "bridge", "voice_worker.py"), path],
+            [sys.executable, "-u", os.path.join(root, "bridge", "voice_worker.py"), root, path],
             cwd=root,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -325,7 +325,7 @@ def deliver(root, cover_id, cover_root, cover_artifact, cover_sha256, cover_size
                 raise RuntimeError("无法确认目标账号或会话")
             check()
             with open(path + ".go.tmp", "x", encoding="utf-8") as handle:
-                json.dump({"Chat": chat}, handle, ensure_ascii=False)
+                json.dump(chat if isinstance(chat, dict) else {"Chat": chat}, handle, ensure_ascii=False)
             os.replace(path + ".go.tmp", path + ".go")
             released = True
             deadline = time.monotonic() + 90

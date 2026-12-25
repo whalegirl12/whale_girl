@@ -1,28 +1,29 @@
-# vendored wechatauto（上游 PyPI 包 wechatauto-replica 1.3.0.10）
+# vendored wechatauto（上游 PyPI 包 wechatauto-replica 1.3.0.13）
 
 这个目录是**上游源码树的逐字节副本**，不是本项目写的代码；本项目不在这里打补丁。
 
 ## 上游与版本
 
 - 包名：`wechatauto-replica`
-- 版本：`1.3.0.10`
-- 来源：PyPI（wheel 名 `wechatauto_replica-1.3.0.10-py3-none-any.whl`）
-- wheel SHA-256：`966cf277a489569cbbe7c7e9ed842b08f17e7f646348c49332c5a35ed8520758`
-- 落库日期：2026-12-17
-- 内容：`wechatauto/` 是包本体（83 个文件，含 `.py`、资源与 `py.typed`），
+- 版本：`1.3.0.13`
+- 来源：PyPI（wheel 名 `wechatauto_replica-1.3.0.13-py3-none-any.whl`）
+- wheel SHA-256：`fa93f5e932b0126f2577753b0990694d60f550da3ca5801347eac0f70ed36d61`
+- 落库日期：2026-12-23
+- 内容：`wechatauto/` 是包本体（84 个文件，含 `.py`、资源与 `py.typed`），
   `wechatauto/dist-info/` 是从 wheel 里带出来的 `dist-info`（METADATA / WHEEL / RECORD /
   entry_points.txt / top_level.txt / licenses/LICENSE），用于许可证合规与来源追溯。
 
 ## 补丁放在哪里
 
-本项目需要的朋友圈补丁不写进这个目录，统一放在 `bridge/moment_compat.py`：
+上游已经实现朋友圈联合匹配、真实动态 `tid` 和安全取消点赞。鲸鲸仍需适配的微信界面兼容逻辑放在 `bridge/moment_compat.py`：
 
-- 发布者和关键词同时给出时必须两者都匹配；
-- 取消赞只找「取消」，找不到就失败；
-- `parse_feed` 使用数据库里的真实 `tid`。
+- OpenCV 模板匹配前保证图像数组连续；
+- 定位微信 4.2.x 的评论入口和发送按钮；
+- 评论发送前清理残留草稿；
+- 禁用易误操作的右键动态单元格兜底。
 
 这样 `vendor/wechatauto` 永远能和上游 manifest 对齐，升级只需换目录、重算清单；
-`tests/vendor-wechatauto.test.js` 会同时检查「vendor 没有本地补丁」和「兼容层还有这些补丁」。
+`tests/vendor-wechatauto.test.js` 会验证 vendor 与运行库的包版本、文件清单和上游接口。
 
 ## 为什么固定
 

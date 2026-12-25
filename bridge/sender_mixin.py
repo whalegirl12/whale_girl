@@ -72,6 +72,9 @@ class SenderMixin:
         self.BG_STATS['lastAt'] = G.time.time()
         status = 'uncertain' if why == 'sent_unverified' else 'submitted' if ok else 'failed'
         G.log('[delivery] stage=background result=%s reason=%s' % (status, why))
+        if why == 'foreground_changed':
+            operation.record('cancelled', why)
+            return False
         if why == 'chat_mismatch':
             operation.record('identity_mismatch', why)
             raise G.ChatIdentityError('后台通道：当前会话不是目标 %s' % G.safe_name(chat_display_name))
@@ -472,63 +475,6 @@ class SenderMixin:
 
     # ---------- 拍一拍：复用 wechatauto.poke 的头像定位与原生菜单 ----------
 
-    @staticmethod
-    def _pat_window_dpi(u):
-        """与 wechatauto.poke 使用同一窗口 DPI，供只读探测复用上游头像定位。"""
-        try:
-            import ctypes
-            import ctypes.wintypes as wt
-            hwnd = int(
-                getattr(getattr(u, '_win', None), 'NativeWindowHandle', 0)
-                or getattr(u, 'hwnd', 0) or 0
-            )
-            if hwnd:
-                return int(ctypes.windll.user32.GetDpiForWindow(wt.HWND(hwnd)) or 96)
-        except Exception:
-            pass
-        return 96
-
-    @staticmethod
-    def _pat_wechatauto_ready(u):
-        """确认当前 wechatauto 提供桥接复用的拍一拍入口。"""
-        return callable(getattr(u, 'poke', None)) and callable(
-            getattr(u, '_find_friend_avatar', None))
-
-    def _pat_find_avatar(self, u):
-        """只读探测：复用 wechatauto 的 DPI 头像定位，不在桥接里重写截图判行。"""
-        finder = getattr(u, '_find_friend_avatar', None)
-        if not callable(finder):
-            return None
-        return finder(self._pat_window_dpi(u))
-
-    def _pat_scroll_for_friend_row(self, u, rhythm=None):
-        """当前视口只有自己的消息时，往上翻一屏再复用上游头像定位。
-
-        只翻一屏：翻得越多，越容易把微信界面留在历史里，而且每翻一次都要
-        重新跑一遍定位。拍不到就不拍，比反复翻屏更重要（BUGS #127）。
-        """
-        try:
-            lst = u._message_list()
-        except Exception:
-            return None
-        if lst is None:
-            return None
-        try:
-            lst.WheelUp(ratioX=0.5, ratioY=0.5, wheelTimes=3)
-        except Exception:
-            return None
-        if rhythm is not None:
-            rhythm.nap(0.6)
-        else:
-            G.time.sleep(0.6)
-        return self._pat_find_avatar(u)
-
-    @staticmethod
-    def _pat_expired(deadline):
-        """拍一拍是否已经超过硬截止时间。"""
-        import time as _time
-        return deadline is not None and _time.monotonic() >= deadline
-
     def _pat_note_skip(self, key, target, reason, backoff=True):
         """记一次「这次不拍」；确实失败了才退避，忙碌类跳过不记罚。"""
         import time as _time
@@ -541,144 +487,92 @@ class SenderMixin:
         G.log('[delivery] stage=pat result=skipped reason=%s target=%s'
               % (reason or 'unknown', G.safe_name(target)))
 
-    def _pat_probe_row(self, resolved, keys, deadline):
-        """只读探测：当前会话里有没有可右键的对方消息行。
-
-        这里复用 wechatauto 的 ``_find_friend_avatar``，只读控件树 / 截屏 /
-        最多翻一屏，**不碰键盘鼠标、不右键**，所以放在后台线程里限时跑
-        （见 ``_pat_probe_bounded``）：上游原生界面调用没有超时，卡住也只丢掉
-        这一条拍一拍，拖不住消息 worker，更不会占着 send_lock。
-        """
-        try:
-            from wechatauto import rhythm
-        except Exception:
-            rhythm = None
-        gui = getattr(self, 'gui', None)
-        if gui is None:
-            # 建驱动真机要 5~10 秒，放到探测里做，不占发送锁。
-            try:
-                got = self.gui_lock.acquire(timeout=1.0)
-            except Exception:
-                got = False
-            if not got:
-                return None, None, 'gui_busy'
-            try:
-                if getattr(self, 'gui', None) is None:
-                    G.log('初始化微信窗口驱动…（拍一拍探测，不占发送队列）')
-                    self.gui = self.new_window_driver()
-                gui = self.gui
-            finally:
-                self.gui_lock.release()
-        self.bind_gui_window(gui)
-        u = gui._get_uia()
-        if u is None:
-            return None, None, 'uia_unavailable'
-        if not self._pat_wechatauto_ready(u):
-            return None, None, 'wechatauto_api_missing'
-        account_hwnd = int(self.ACCOUNT.get('hwnd') or 0)
-        bound_hwnd = int(getattr(u, 'hwnd', 0) or 0)
-        if account_hwnd and bound_hwnd and account_hwnd != bound_hwnd:
-            return None, None, 'window_mismatch'
-        try:
-            cur = u.current_chat() or ''
-        except Exception:
-            cur = ''
-        if G._chat_identity_level(cur, keys) is None:
-            # 切会话会改动微信界面：发送正在进行时不做，免得两边抢同一个窗口。
-            if self.send_lock.locked():
-                return None, None, 'send_busy'
-            if not u.open_chat(keys):
-                return None, None, 'chat_not_opened'
-            try:
-                cur = u.current_chat() or ''
-            except Exception:
-                cur = ''
-            if G._chat_identity_level(cur, keys) is None:
-                return None, None, 'chat_mismatch'
-        if not u.ensure_window():
-            return None, None, 'window_unavailable'
-        avatar = self._pat_find_avatar(u)
-        scrolled = False
-        if avatar is None and not self._pat_expired(deadline):
-            avatar = self._pat_scroll_for_friend_row(u, rhythm)
-            scrolled = avatar is not None
-            if avatar is None:
-                try:
-                    u.scroll_message_list_to_bottom(max_rounds=3)
-                except Exception:
-                    pass
-        if avatar is None:
-            return None, None, 'no_friend_row'
-        return u, (avatar, scrolled), ''
-
     def _pat_probe_bounded(self, resolved, keys, deadline):
-        """在守护线程里跑探测，超时就放弃这一条。
-
-        为什么必须用线程：``uiautomation`` 的跨进程调用、``ImageGrab`` 都可能
-        卡在微信侧不返回，纯靠循环里检查 deadline 是拦不住的。探测只读、无副作用，
-        超时后即使线程还卡着也不会影响后续消息和发送。
-        """
-        import threading
-        import time as _time
-        th = getattr(self, '_pat_probe_thread', None)
-        if th is not None and th.is_alive():
-            return None, None, 'pat_busy'
-        box = {}
-
-        def work():
-            try:
-                box['u'], box['probe'], box['reason'] = self._pat_probe_row(resolved, keys, deadline)
-            except BaseException as exc:                      # noqa: BLE001
-                box['error'] = exc
-
-        th = threading.Thread(target=work, daemon=True, name='whale-pat-probe')
-        self._pat_probe_thread = th
-        th.start()
-        th.join(max(0.2, min(PAT_PROBE_BUDGET, deadline - _time.monotonic())))
-        if th.is_alive():
+        """Run UIA initialization, identity checks, and avatar probing in a killable process."""
+        import json
+        import subprocess
+        import sys
+        hwnd = int(self.ACCOUNT.get('hwnd') or 0)
+        if not hwnd:
+            return None, None, 'window_unavailable'
+        payload = json.dumps({'mode': 'probe', 'hwnd': hwnd,
+                              'pid': int(self.ACCOUNT.get('pid') or 0),
+                              'chat': str(resolved or ''), 'keys': list(keys or [resolved]),
+                              'allow_open': not self.send_lock.locked()},
+                             ensure_ascii=False).encode('utf-8')
+        remaining = max(0.1, min(PAT_PROBE_BUDGET, deadline - G.time.monotonic()))
+        worker = G.os.path.join(G.os.path.dirname(G.os.path.abspath(__file__)), 'pat_worker.py')
+        try:
+            run_worker = getattr(self, '_pat_worker_run', subprocess.run)
+            result = run_worker(
+                [sys.executable, '-X', 'utf8', '-B', worker], input=payload,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                timeout=remaining, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except subprocess.TimeoutExpired:
+            G.log('[wechat-ui] op=pat stage=probe result=timeout elapsed_ms=%d' % int(remaining * 1000))
             return None, None, 'probe_timeout'
-        if 'error' in box:
-            G.log_warn('拍一拍探测异常：', repr(box['error']))
-            return None, None, 'probe_error'
-        return box.get('u'), box.get('probe'), box.get('reason') or ''
+        except Exception as exc:
+            G.log_warn('[wechat-ui] op=pat stage=probe result=failed type=%s' % type(exc).__name__)
+            return None, None, 'probe_worker_failed'
+        try:
+            response = json.loads(result.stdout.decode('utf-8'))
+        except Exception:
+            response = {}
+        if result.returncode == 0 and response.get('ok') is True:
+            return None, True, ''
+        reason = response.get('reason')
+        allowed = ('send_busy', 'chat_not_opened', 'chat_mismatch', 'window_mismatch',
+                   'window_unavailable', 'uia_unavailable', 'wechatauto_api_missing',
+                   'no_friend_row', 'probe_failed')
+        if reason not in allowed:
+            reason = 'probe_worker_exited'
+        return None, None, reason
 
-    def _pat_click_row(self, u, who, deadline):
+    def _pat_click_row(self, who, keys, deadline):
         """复用 wechatauto.poke 完成右键头像与原生“拍一拍”菜单点击。
 
         头像定位、DPI 换算、透明层点击、窗口归属和菜单识别全部由
-        wechatauto 处理；桥接只在已拿到 send_lock、核对会话并确保微信在前台后
-        调用它，失败时关闭可能残留的菜单再重试一次。
+        wechatauto 处理。原生调用在有时限的独立进程中执行，结果不明确时不会重试。
         """
+        import json
+        import subprocess
+        import sys
+        hwnd = int(self.ACCOUNT.get('hwnd') or 0)
+        if not hwnd:
+            G.log('拍一拍跳过：没有已核验的微信窗口句柄')
+            return False, 'window_unavailable'
+        payload = json.dumps({'mode': 'poke', 'hwnd': hwnd,
+                              'pid': int(self.ACCOUNT.get('pid') or 0),
+                              'chat': str(who or ''), 'keys': list(keys or [str(who or '')])},
+            ensure_ascii=False).encode('utf-8')
+        remaining = max(0.1, deadline - G.time.monotonic())
+        worker = G.os.path.join(G.os.path.dirname(G.os.path.abspath(__file__)), 'pat_worker.py')
         try:
-            from wechatauto import rhythm
-            import uiautomation as auto
+            run_worker = getattr(self, '_pat_worker_run', subprocess.run)
+            result = run_worker(
+                [sys.executable, '-X', 'utf8', '-B', worker], input=payload,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                timeout=remaining, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except subprocess.TimeoutExpired:
+            G.log('[wechat-ui] op=pat stage=poke result=timeout elapsed_ms=%d' % int(remaining * 1000))
+            return False, 'worker_timeout'
         except Exception as exc:
-            G.log_warn('拍一拍失败：UIA/节奏依赖不可用', repr(exc))
-            return False
-        for attempt in range(2):
-            if self._pat_expired(deadline):
-                G.log('拍一拍超时（第 %d 次调用前），放弃本次' % (attempt + 1))
-                return False
-            try:
-                ok = bool(u.poke())
-            except Exception as exc:
-                G.log_warn('拍一拍调用 wechatauto.poke 异常（第 %d 次）：' % (attempt + 1), repr(exc))
-                ok = False
-            if ok:
-                G.log('[pat] wechatauto.poke ok %s' % G.safe_name(who))
-                return True
-            if attempt == 0 and not self._pat_expired(deadline):
-                try:
-                    import win32gui
-                    hwnd = int(getattr(getattr(u, '_win', None), 'NativeWindowHandle', 0)
-                               or getattr(u, 'hwnd', 0) or 0)
-                    if hwnd and win32gui.GetForegroundWindow() == hwnd:
-                        auto.SendKeys('{ESC}')
-                except Exception:
-                    pass
-                rhythm.nap(0.25)
-        G.log('拍一拍失败：wechatauto.poke 未完成（窗口/头像/菜单校验未通过）')
-        return False
+            G.log_warn('[wechat-ui] op=pat stage=worker_start result=failed type=%s' % type(exc).__name__)
+            return False, 'worker_start'
+        try:
+            response = json.loads(result.stdout.decode('utf-8'))
+        except Exception:
+            response = {}
+        if result.returncode == 0 and response.get('ok') is True:
+            G.log('[pat] wechatauto.poke ok %s' % G.safe_name(who))
+            return True, 'sent'
+        reason = response.get('reason')
+        if reason in ('window_mismatch', 'chat_mismatch', 'window_unavailable', 'uia_unavailable', 'poke_failed'):
+            G.log('[wechat-ui] op=pat stage=poke result=failed reason=%s' % reason)
+        else:
+            G.log('[wechat-ui] op=pat stage=poke result=failed reason=worker_exited code=%d' % result.returncode)
+        return False, reason if reason in ('window_mismatch', 'chat_mismatch', 'window_unavailable',
+                                            'uia_unavailable', 'poke_failed') else 'worker_exited'
 
     def send_pat(self, chat_display_name, chat_username='', pat_id=''):
         """在微信里对当前会话的对方发起「拍一拍」，并把结果回执给内核。
@@ -785,10 +679,8 @@ class SenderMixin:
             self._pat_note_skip(key, resolved, 'send_busy', backoff=False)
             return False, 'send_busy'
         deadline = now + PAT_TOTAL_BUDGET
-        # 第一段：只读探测，带硬截止，跑在守护线程里 —— 没有对方消息行、或上游
-        # 原生调用卡住，都只丢掉这一条拍一拍，不动 send_lock、不挡别的消息。
-        # wechatauto 的头像定位靠屏幕像素判断收发方向，因此探测阶段也只复用现有
-        # 安全前台流程把微信摆到可见位置，结束后由 with_window_on_top 还原。
+        # UIA 初始化、会话核对和头像探测都在可终止子进程中运行。超时后子进程
+        # 会被回收，不会留下继续访问共享 UIA/COM 状态的后台线程。
         def probe_in_foreground():
             got = self.force_send_foreground(
                 lambda: self._pat_probe_bounded(resolved, keys, deadline),
@@ -801,7 +693,7 @@ class SenderMixin:
             self._pat_note_skip(key, resolved, reason,
                                 backoff=reason not in ('send_busy', 'pat_busy', 'gui_busy'))
             return False, reason
-        _avatar, scrolled = probe
+        # 探测子进程已将消息列表恢复到底部。
         # 第二段：右键 + 点菜单必须和其它发送串行，但具体动作交给
         # wechatauto.poke()；等锁有上限，进锁后每一步都看截止时间。
         if not self.send_lock.acquire(timeout=PAT_LOCK_WAIT):
@@ -814,20 +706,16 @@ class SenderMixin:
                     or not self.send_policy_allows(chat_username, resolved)):
                 self._pat_note_skip(key, resolved, 'policy_denied', backoff=False)
                 return False, 'policy_denied'
-            self._require_chat_identity(u, resolved, keys, '拍一拍')
             # wechatauto.poke 会检查微信是否真的在前台；复用现有安全的
             # force_send_foreground 准备窗口，不另写一套抢焦点/置顶逻辑。
-            try:
-                ok = bool(self.with_window_on_top(
-                    lambda: self.force_send_foreground(
-                        lambda: self._pat_click_row(u, resolved, deadline),
-                        require_foreground=True, normalize=False)))
-            finally:
-                if scrolled:
-                    try:
-                        u.scroll_message_list_to_bottom(max_rounds=3)
-                    except Exception:
-                        pass
+            click_result = self.with_window_on_top(
+                lambda: self.force_send_foreground(
+                    lambda: self._pat_click_row(resolved, keys, deadline),
+                    require_foreground=True, normalize=False))
+            if isinstance(click_result, tuple) and len(click_result) == 2:
+                ok, fail_reason = bool(click_result[0]), str(click_result[1])
+            else:
+                ok = bool(click_result)
         except G.ChatIdentityError as exc:
             G.log_error('拍一拍会话核对没通过：%s' % exc)
             ok = False

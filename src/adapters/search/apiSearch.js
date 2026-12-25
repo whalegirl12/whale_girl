@@ -11,7 +11,8 @@ const zhihu = require('./zhihu');
 const qwen = require('./qwen');
 const quota = require('./quota');
 
-const KNOWN = new Set(['deepseek', 'zhihu', 'qwen']);
+const tavily = require('./tavily');
+const KNOWN = new Set(['deepseek', 'zhihu', 'qwen', 'tavily']);
 
 function cleanProviders(value) {
   const list = Array.isArray(value) ? value : [];
@@ -25,6 +26,10 @@ async function runOne(provider, { query, text, websearch, dataDir, options, time
   // 用户明确限定 B 站/微博等站点时，知乎站内搜索不可能满足，别把无关结果混进来。
   if (provider === 'zhihu' && site && !/(^|\.)zhihu\.com$/i.test(site)) {
     return { ...base, status: 'skipped', code: 'site_mismatch', elapsedMs: 0 };
+  }
+  if (provider === 'tavily') {
+    const items = await tavily.search(query, { ...options, timeoutMs, apiKey: websearch?.tavily?.apiKey });
+    return { ...base, items, elapsedMs: Date.now() - started };
   }
   if (provider === 'deepseek') {
     const apiKey = String(websearch?.deepseek?.apiKey || '').trim();

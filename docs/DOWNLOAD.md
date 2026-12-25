@@ -14,15 +14,11 @@
 
 ## 本地源码与覆盖安装
 
-当前本地源码版本为 `4.6.0`，不等于同版本安装包已经公开发布。Windows 主线按 `4.4`（Flutter 启动器）和 `4.5`（表情包）记录；Linux 与 Docker 使用独立版本线。请核对 Release 标签、附件版本和校验值，不按源码版本猜测下载地址。
+源码当前开发版本以根目录 `package.json` 为准，不等于同版本安装包已经公开发布；已公开发布版本以 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases) 和根目录 `release-manifest.json` 为准。Windows 主线更新记录见 [docs/CHANGELOG.md](CHANGELOG.md)，Linux 与 Docker 使用独立版本线（[Linux](linux/CHANGELOG.md) / [Docker](docker/CHANGELOG.md)）。请核对 Release 标签、附件版本和校验值，不按源码版本猜测下载地址。
 
 当前源码中的安装向导支持再次运行安装包：默认沿用原目录，也允许选择新目录。覆盖前备份 `data/` 和 `config.json`；更换位置后需自行迁移配置与数据。启动器需要同级 DLL 和 `launcher_runtime/`，不要单独移动 `WhaleLauncher.exe`。
 
-旧 Rust/GTK Linux 启动器和打包工作流已移除。Flutter Linux 工程、统一
-Runtime Supervisor、`bridge_linux/`、systemd 和 Docker 代码基线已恢复；Linux
-正式支持仍要求在 Ubuntu 24.04 和目标微信版本上完成实机认证。macOS 微信桥接
-当前不可用，不把源码支持等同于已验证的发行包。部署与验收见
-[Linux 部署说明](linux-deployment.md)。
+Linux 提供 Flutter Linux 工程、统一 Runtime Supervisor、`bridge_linux/`、systemd 与 headless / browser Docker；正式支持仍要求在 Ubuntu 24.04 和目标微信版本上完成实机认证。macOS 微信桥接当前不可用，不把源码支持等同于已验证的发行包。部署与验收见 [Linux 部署说明](linux-deployment.md)。
 
 ## 分平台检查更新
 

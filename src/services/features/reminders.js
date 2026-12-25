@@ -6,13 +6,36 @@
  * 拼装点只做字段清洗和状态映射；真正的规则（额度、时间段、过期）在 ReminderService 里。
  */
 
-const { error, text, list } = require('./helpers');
+const { error, text, list, samePluginOwner } = require('./helpers');
 const { capturePluginAuthorization } = require('../pluginTaskAuthorization');
 
+// 插件只能看到/取消自己（同安装、同 epoch、同授权代次）创建的提醒；宿主调用
+// （plugin 为空）保持全量管理视图，路由与机器人因此不受影响。
+const reminderView = item => ({ id: item.id, chatId: item.wxid, text: item.text, dueAt: item.dueAt, status: item.status });
+
 function create(runtime) {
+  // 三号合一：提醒里存的会话 ID 统一归到联系人的 canonical wxid，
+  // 这样用昵称/自定义微信号创建的提醒，和用 wxid 查待办/发送时也对得上。
+  const targetOf = (chatId, name = '') => {
+    const raw = text(chatId, 120);
+    const hit = raw && runtime.contacts && typeof runtime.contacts.get === 'function'
+      ? runtime.contacts.get(raw) : null;
+    return { wxid: hit?.wxid || raw, name: text(name, 80) || String(hit?.label || hit?.name || raw) };
+  };
   return {
-    'reminders.list@1': input => ({ reminders: list(runtime.reminders.list({ limit: Number(input.limit) || 100 }), 100)
-      .map(item => ({ id: item.id, chatId: item.wxid, text: item.text, dueAt: item.dueAt, status: item.status })) }),
+    'reminders.list@1': (input, plugin) => {
+      const limit = Number(input.limit) || 100;
+      if (!plugin) {
+        return { reminders: list(runtime.reminders.list({ limit }), 100).map(reminderView) };
+      }
+      const owner = capturePluginAuthorization(plugin);
+      // service.list() 的公开投影刻意不带归属字段；先在原始账本上核对归属，
+      // 再按 id 回填服务层排序/投影，避免截断掉更早的本人提醒或误用投影字段判断。
+      const ownedIds = new Set(list(runtime.reminders.items, 1000)
+        .filter(item => samePluginOwner(item, owner)).map(item => item.id));
+      const owned = list(runtime.reminders.list({ limit: 500 }), 500).filter(item => ownedIds.has(item.id));
+      return { reminders: owned.slice(0, Math.max(1, Math.min(100, limit))).map(reminderView) };
+    },
 
     'reminders.create@1': (input, plugin) => {
       const chatId = text(input.chatId, 120);
@@ -20,7 +43,8 @@ function create(runtime) {
       const at = Number(input.at);
       if (!chatId || !body || !Number.isFinite(at)) throw error('invalid_host_capability_input');
       const authorization = plugin ? capturePluginAuthorization(plugin) : {};
-      const item = runtime.reminders.add({ wxid: chatId, name: text(input.name, 80) || chatId,
+      const target = targetOf(chatId, input.name);
+      const item = runtime.reminders.add({ wxid: target.wxid, name: target.name || chatId,
         chatType: input.chatType === 'group' ? 'group' : 'private', text: body, at,
         atName: text(input.atName, 80),
         ...authorization,
@@ -29,9 +53,15 @@ function create(runtime) {
       return { id: item.id, dueAt: item.dueAt, status: item.status };
     },
 
-    'reminders.cancel@1': input => {
+    'reminders.cancel@1': (input, plugin) => {
       const id = text(input.id, 80);
       if (!id) throw error('invalid_host_capability_input');
+      if (plugin) {
+        const owner = capturePluginAuthorization(plugin);
+        const item = list(runtime.reminders.items, 1000).find(row => row.id === id);
+        // 不属于调用者与不存在统一报 reminder_not_found，不泄露其他任务的 id 是否存在。
+        if (!samePluginOwner(item, owner)) throw error('reminder_not_found');
+      }
       const result = runtime.reminders.cancel(id);
       if (!result || result.ok === false) throw error('reminder_not_found');
       return { ok: true, id };
@@ -39,7 +69,7 @@ function create(runtime) {
 
     // 某个会话还没发的提醒：聊天里的「取消提醒 / 提醒列表」和宿主内部用它。
     'reminders.pendingFor@1': input => ({
-      items: list(runtime.reminders.pendingFor(text(input.chatId, 120)), 50)
+      items: list(runtime.reminders.pendingFor(targetOf(input.chatId).wxid), 50)
         .map(item => ({ id: item.id, text: item.text, dueAt: item.dueAt, status: item.status })),
     }),
 
@@ -57,16 +87,19 @@ function create(runtime) {
     },
 
     // 内核自己产生的内容（日记等）直接进发送队列：不受提醒开关和每日额度限制。
-    'reminders.enqueue@1': input => {
+    // 归属只从宿主传入的 plugin 快照冻结，绝不接受 input 里的 pluginId/pluginHash；
+    // 该能力目前不在 level4 白名单，将来开放也不会 fail-open。
+    'reminders.enqueue@1': (input, plugin) => {
+      const authorization = plugin ? capturePluginAuthorization(plugin) : null;
+      const target = targetOf(input.chatId, input.name);
       const item = runtime.reminders.enqueueNow({
-        wxid: text(input.chatId, 120),
-        name: text(input.name, 80),
+        wxid: target.wxid,
+        name: target.name,
         chatType: input.chatType === 'group' ? 'group' : 'private',
         // 正文允许换行（日记全文），上限交给服务层再 strip / trim 一次。
         text: text(input.text, 20000),
-        kind: text(input.kind, 20) || 'diary',
-        pluginId: text(input.pluginId, 80) || undefined,
-        pluginHash: text(input.pluginHash, 128) || undefined,
+        kind: authorization ? 'plugin' : (text(input.kind, 20) || 'diary'),
+        ...(authorization ? { ...authorization, pluginCall: 'reminders.enqueue@1' } : {}),
         delivery: input.delivery === 'voice' ? 'voice' : 'text',
       });
       return { id: item.id, dueAt: item.dueAt, status: item.status };

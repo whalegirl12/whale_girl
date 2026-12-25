@@ -278,14 +278,22 @@ class MomentsPublisher {
     return this.state.day === this.today() ? Number(this.state.count) || 0 : 0;
   }
 
-  queueTest(account, withImage, authorization = null) {
+  /**
+   * 立即发表（宿主手动）默认不占自动额度、可以重看最近素材；
+   * 插件触发没有人守在确认框前，必须按自动发表规则占额度、只取新素材，并遵守定时开关。
+   */
+  queueTest(account, withImage, authorization = null, { manual = true } = {}) {
     this.expire();
     this.reconcile();
     const settings = this.settings();
     if (!settings.featureEnabled) return 'feature_disabled';
     if (!account || this.stateError) return 'account_not_verified';
     if (this.job || this.generating) return 'busy';
-    this.startGeneration(settings, account, true, withImage, authorization);
+    if (!manual) {
+      if (!settings.enabled) return 'feature_disabled';
+      if (settings.maxPerDay > 0 && this.dailyCount() >= settings.maxPerDay) return 'daily_limit';
+    }
+    this.startGeneration(settings, account, manual, withImage, authorization);
     return '';
   }
 

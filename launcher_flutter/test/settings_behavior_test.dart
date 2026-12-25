@@ -190,12 +190,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(writes, isEmpty, reason: 'programmatic loading must not save');
     final provider = find.byType(LauncherCombo).first;
-    final dropdown = tester.widget<DropdownButton<String>>(find.descendant(
-        of: provider, matching: find.byType(DropdownButton<String>)));
-    expect(dropdown.items!.first.value, 'deepseek');
-    expect(dropdown.items!.any((item) => item.value == 'tju'), isFalse);
-    expect(dropdown.items!.map((item) => (item.child as Text).data),
-        contains('Text（text）'));
+    final dropdown = tester.widget<LauncherCombo>(provider);
+    expect(dropdown.items.first, 'deepseek');
+    expect(dropdown.items, isNot(contains('tju')));
+    expect(dropdown.itemLabels.values, contains('Text（text）'));
     await tester.tap(provider);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Text（text）').last);

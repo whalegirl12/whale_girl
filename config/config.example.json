@@ -11,9 +11,17 @@
   },
   "moments": {
     "_说明": "朋友圈读取结果只保存最近一次快照到 data/moments/latest.json，不写聊天记忆。autoLike=true 时，读取后由模型判断是否点赞：只处理积极、非求助/丧事、正文足够长的动态，每天最多 autoLikeMaxPerDay 条，执行后不自动重试。autoReadEveryHours=0 表示只在主人问起或启动器手动读取；设为 4~12 会按小时定时读取，夜间 0~7 点不读。",
+    "_主动评论说明": "autoComment=true 时，读取完成后延迟 20 秒，按目标名单（autoCommentTargets 空格分隔的 wxid，留空只评论主人）挑一条好友新动态，用人设写一句评论发出；每天最多 autoCommentMaxPerDay 条、两次至少间隔 autoCommentMinGapMinutes 分钟、只在 autoCommentWindow 时段内、失败不自动重试。",
     "autoLike": true,
     "autoLikeMaxPerDay": 3,
-    "autoReadEveryHours": 0
+    "autoReadEveryHours": 0,
+    "autoComment": false,
+    "autoCommentMaxPerDay": 3,
+    "autoCommentMinGapMinutes": 120,
+    "autoCommentMaxChars": 20,
+    "autoCommentWindow": "09:00-23:00",
+    "autoCommentTargets": "",
+    "autoCommentUseImage": true
   },
   "server": {
     "host": "127.0.0.1",
@@ -129,11 +137,8 @@
     "maxRepliesPerMinute": 15
   },
   "memory": {
-    "_说明": "记忆规模：最多记几个会话、每个会话多少条消息、每人多少条笔记。dialogueBudget=对话预算（不含 system prompt），默认 5500 = 记忆 900 + 摘要 900 + 原文 3200 + 预留 500，可在启动器「高级模式 → 高级」里调；maxSessions 等旧键运行时已忽略",
-    "dialogueBudget": 5500,
-    "maxSessions": 200,
-    "maxMessages": 400,
-    "maxNotesPerUser": 6
+    "_说明": "对话预算（不含 system prompt），默认 5500 = 记忆 900 + 摘要 900 + 原文 3200 + 预留 500，可在启动器「高级模式 → 高级」里调。maxSessions、maxMessages、maxNotesPerUser 是旧字段，只保留格式兼容，不要继续配置",
+    "dialogueBudget": 5500
   },
   "admin": {
     "_说明": "管理命令必须验证魔咒：主人在微信私聊发送 spell 后，才能在同一个私聊里执行群禁言/解禁、改人设等管理命令。spell 留空时任何管理命令都不执行；minutes 是有效期",
@@ -201,7 +206,7 @@
     "goodnightText": "晚安，电量快没了，我先睡啦，明天见～"
   },
   "gateway": {
-    "_说明": "给自建中转服务用的 webhook 配置（方案B）。本地桥接不需要 outboundUrl，回复直接写在 HTTP 响应里；inboundToken 必须和桥接脚本读到的一致，否则 401",
+    "_说明": "给自建中转服务用的 webhook 配置（方案B）。本地桥接不需要 outboundUrl，回复直接写在 HTTP 响应里；inboundToken 必须和桥接脚本读到的一致，否则 403；默认值 change-me-wechat 仅本机回环可用",
     "wechat": {
       "enabled": true,
       "inboundToken": "change-me-wechat",
@@ -216,10 +221,14 @@
     "city": "",
     "timeoutMs": 8000,
     "api": {
-      "_说明": "默认跟随聊天模型和 Key；已适配 DeepSeek / 千问官方搜索，其他服务使用本地 Bing/360。关闭总开关不调用搜索 API；关闭 followChat 后可手动添加 deepseek / zhihu。",
+      "_说明": "默认跟随聊天模型和 Key；已适配 DeepSeek / 千问官方搜索，其他服务使用本地 Bing/360。关闭总开关不调用搜索 API；关闭 followChat 后可手动添加 deepseek / qwen / zhihu / tavily。",
       "enabled": true,
       "followChat": true,
       "providers": []
+    },
+    "tavily": {
+      "_说明": "手动搜索源，api.followChat=false、providers 包含 tavily 时启用。密钥通过设置接口脱敏。",
+      "apiKey": ""
     },
     "deepseek": {
       "_说明": "DeepSeek 搜索 API Key（/v1/tools/search）。留空时只在同源情况下复用 deepseek.apiKey。",

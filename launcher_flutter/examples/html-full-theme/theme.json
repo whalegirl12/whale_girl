@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "id": "html-full-example",
+  "name": "HTML 完整主题示例",
+  "author": "Whale Girl",
+  "version": "1.0.1",
+  "colors": {
+    "accent": "#75E0C1",
+    "background": "#081410",
+    "surface": "#10231D",
+    "text": "#EFFBF6",
+    "muted": "#9AB7AA",
+    "border": "#26483A",
+    "field": "#0B1B15"
+  },
+  "ui": {
+    "layout": "full",
+    "engine": "html",
+    "entry": "ui/index.html",
+    "script": "ui/app.js",
+    "fallback": "native",
+    "assets": [
+      "ui/style.css",
+      "ui/whale.svg"
+    ]
+  },
+  "type": "full",
+  "compatibility": {
+    "sdk": "^1.0.0",
+    "platforms": [
+      "windows",
+      "linux",
+      "macos"
+    ]
+  },
+  "permissions": [
+    "persona.read",
+    "persona.write",
+    "reminders.read",
+    "reminders.write",
+    "stickers.read",
+    "stickers.write",
+    "diagnostics.read",
+    "plugins.read",
+    "voice.read",
+    "voice.write",
+    "moments.read",
+    "moments.write",
+    "persona.content.read",
+    "persona.content.write",
+    "reminders.settings.read",
+    "reminders.settings.write",
+    "runtime.control",
+    "storage"
+  ],
+  "settings": [
+    {
+      "key": "disableMotion",
+      "type": "boolean",
+      "label": "关闭海洋动画",
+      "default": false
+    }
+  ]
+}

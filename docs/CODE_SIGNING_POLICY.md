@@ -29,16 +29,17 @@
 - 只有**发行构建**才会请求签名：
   - 打 `windows-v*` tag 触发时用签名策略 `release-signing`（该策略在 SignPath 后台配成**人工审批**：
     每个签名请求都要项目批准人点一下）
-  - 手动 `workflow_dispatch` 触发时同上
-  - 其它分支的构建（`test/**`）用 `test-signing`，签出来只作为 Artifact 留着验证，
-    不会建 Release
+  - 分支上的构建（如推送到 `main` 或手动 `workflow_dispatch`）用 `test-signing`，签出来只作为
+    Artifact 留着验证，不会建 Release（签名策略由工作流按 `github.ref_type == 'tag'` 选择）
+  - 拉取请求（PR）不请求签名，只跑版本判断和构建检查
 - 每个签名请求都由 SignPath 侧校验来源：产物必须来自本仓库的 GitHub Actions
   工作流（origin verification），本机编的 exe 拿不到签名
 - 配了 `SIGNING_MODE` 却签不上时，流水线会直接失败，不会把未签名包当成品发出去
 
 ## 谁可以签（团队角色）
 
-这个项目目前是单人维护，角色对应关系如下：
+本项目的代码签名审批目前由 [@Banan1cee](https://github.com/Banan1cee) 负责，
+角色对应关系如下（项目共同作者见 [NOTICE.md](NOTICE.md)）：
 
 | 角色 | 成员 | 职责 |
 | --- | --- | --- |
@@ -47,11 +48,11 @@
 | Approvers（批准签名） | [@Banan1cee](https://github.com/Banan1cee) | 在 SignPath 里逐次批准发行签名 |
 
 协作改动请走 Pull Request；`main` 的每次发版都由 Approver 在 SignPath 后台确认后才会签名。
-贡献者名单见 [GitHub contributors](https://github.com/Banan1cee/whale_girl/graphs/contributors)。
+贡献者名单见 [GitHub contributors](https://github.com/whalegirl12/whale_girl/graphs/contributors)。
 
 ## 隐私政策（privacy policy）
 
-本项目的完整隐私政策只有一份，位于仓库根目录：
+本项目的完整隐私政策只有一份，位于 `docs/`：
 
 - [PRIVACY.md](PRIVACY.md)
 
@@ -61,11 +62,12 @@
 
 ```powershell
 # 1) 看签名状态和证书主体：应为 Valid，签发者 SignPath Foundation
-Get-AuthenticodeSignature .\whale-girl-4.0.7-setup.exe |
+$setup = (Get-ChildItem .\whale-girl-*-setup.exe | Select-Object -First 1).FullName
+Get-AuthenticodeSignature $setup |
     Format-List Status, StatusMessage, SignerCertificate
 
 # 2) 对照 Release 里挂的 SHA256SUMS.txt
-Get-FileHash .\whale-girl-4.0.7-setup.exe -Algorithm SHA256
+Get-FileHash $setup -Algorithm SHA256
 ```
 
 也可以右键 exe →「属性」→「数字签名」看签名者和时间戳。

@@ -121,7 +121,15 @@ function runTasks(plan, { ids, root = ROOT, platform = process.platform, env = p
       continue;
     }
     for (const command of task.commands) {
-      const [file, ...args] = command.map(expand);
+      let [file, ...args] = command.map(expand);
+      // Windows CI 同时启动多个 Node 测试进程时，桥接回归里的 Python
+      // 子进程会和其它测试争抢桌面进程资源，导致它在自身 15 秒窗口内
+      // 被误判为超时。清单仍保留并发 4 作为本地默认；CI 只在执行层
+      // 串行该任务，避免把调度环境差异变成业务回归失败。
+      if (task.id === 'node-tests' && platform === 'win32' && env.WHALE_NODE_TEST_CONCURRENCY) {
+        args = args.map((arg) => arg === '--test-concurrency=4'
+          ? `--test-concurrency=${env.WHALE_NODE_TEST_CONCURRENCY}` : arg);
+      }
       const resolved = invocation(file, args);
       const cwd = task.cwd ? path.resolve(root, task.cwd) : root;
       let result;

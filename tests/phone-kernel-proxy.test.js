@@ -97,6 +97,13 @@ test('launcherControl 私有 kernel-request 严格校验并支持大图片上传
     body: { data: 'x'.repeat(8 * 1024 * 1024) },
   }), /内容过长/);
   assert.equal(received.length, 3);
+  for (const action of ['snapshot', 'settings', 'check', 'generate', 'reply', 'ignore']) {
+    const request = { method: 'GET', path: '/api/moments/comments/' + action };
+    if (action !== 'snapshot') Object.assign(request, { method: 'POST', body: { account: 'test' } });
+    assert.ok((await launcherControl('kernel-request', request)).ok);
+  }
+  await assert.rejects(launcherControl('kernel-request',
+    { method: 'POST', path: '/api/moments/complete', body: {} }), /不允许/);
 });
 
 test('guided 无显式端口时只经 launcher 代理，写入不回退重放', async t => {

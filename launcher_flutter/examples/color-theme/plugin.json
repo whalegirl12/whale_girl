@@ -1,0 +1,12 @@
+{
+  "format": "whale-plugin/1",
+  "kind": "theme",
+  "id": "html-color-theme",
+  "name": "海盐配色主题",
+  "author": "Whale Girl",
+  "version": "1.0.0",
+  "minAppVersion": "4.5.0",
+  "description": "仅通过颜色令牌改变启动器配色。",
+  "entry": "theme.json",
+  "runtime": "theme-runtime"
+}

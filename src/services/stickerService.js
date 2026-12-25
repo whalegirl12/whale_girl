@@ -40,6 +40,9 @@ class StickerService {
       done: 0, total: 0, errors: [], startedAt: 0, finishedAt: 0,
     };
     this._maintenanceTimer = null;
+    this._maintenancePromise = null;
+    this._stopPromise = null;
+    this._maintenanceErrors = [];
     this._importingPresets = false;
     this._statusCache = { at: 0, key: '', value: null };
     // 构造函数的契约：**零磁盘 I/O**。这里只把开关状态读进内存，
@@ -54,9 +57,18 @@ class StickerService {
   }
 
   stop() {
-    if (this.closed) return;
+    if (this._stopPromise) return this._stopPromise;
     this.closed = true;
-    this.reconcile();
+    if (this._maintenanceTimer) clearImmediate(this._maintenanceTimer);
+    this._maintenanceTimer = null;
+    const errors = [];
+    try { this.reconcile(); } catch (err) { errors.push(err); }
+    this._stopPromise = Promise.allSettled([this._maintenancePromise]).then(() => {
+      errors.push(...this._maintenanceErrors);
+      if (errors.length) throw new AggregateError(errors, 'Sticker maintenance shutdown failed');
+    });
+    this._stopPromise.catch(() => {});
+    return this._stopPromise;
   }
 
   /**
@@ -77,7 +89,7 @@ class StickerService {
     this._maintenanceTimer = setImmediate(() => {
       this._maintenanceTimer = null;
       if (this.closed || !stickers.isOn(this.config)) return;
-      this._runMaintenance().catch((err) => {
+      this._beginMaintenance().catch((err) => {
         if (this.maintenance !== state) return;
         state.errors.push(errorMessage(err));
         if (this.logger) this.logger.warn('表情包图库维护失败（不影响收发）：' + describeError(err));
@@ -93,8 +105,20 @@ class StickerService {
     if (this.closed || !stickers.isOn(this.config)) return { ...this.maintenance };
     const dir = stickers.stickerDir(this.config, this.config.root);
     if (this.maintenance.phase === 'done' && this.libraryDir === dir) return { ...this.maintenance };
-    await this._runMaintenance();
+    await this._beginMaintenance();
     return { ...this.maintenance };
+  }
+
+  _beginMaintenance() {
+    if (this._maintenancePromise) return this._maintenancePromise;
+    if (this.closed) return Promise.resolve();
+    const task = Promise.resolve().then(() => { if (!this.closed) return this._runMaintenance(); });
+    this._maintenancePromise = task;
+    task.then(() => { this._maintenancePromise = null; }, err => {
+      this._maintenanceErrors.push(err);
+      this._maintenancePromise = null;
+    });
+    return task;
   }
 
   async importPresets({ manual = false } = {}) {
@@ -190,6 +214,7 @@ class StickerService {
       if (!enabled) for (const job of this.jobs.values()) {
         if (ACTIVE.has(job.status)) {
           job.status = 'cancelled'; job.error = '总开关已关闭，任务已取消';
+          job.finishedAt = this.now();
           this._note(job, 'cancelled');
         }
       }
@@ -200,6 +225,7 @@ class StickerService {
       if (job.pluginId && ACTIVE.has(job.status) && !this.pluginAllowed?.(job)) {
         job.status = job.status === 'sending' ? 'unconfirmed' : 'cancelled';
         job.error = '插件授权已撤回，未自动重试';
+        job.finishedAt = this.now();
         this._note(job, job.status);
       }
       // 卡住的任务 90 秒就释放：以前是 5 分钟，失败一次就把这个会话堵 5 分钟，
@@ -207,6 +233,7 @@ class StickerService {
       if (ACTIVE.has(job.status) && this.now() - job.at > 90 * 1000) {
         job.status = job.status === 'sending' ? 'unconfirmed' : 'cancelled';
         job.error = '任务超时，未自动重试';
+        job.finishedAt = this.now();
         // 不许再静默改状态：超时作废也要留一行，方便回查为什么那张图没发出去
         if (this.logger && enabled) {
           this.logger.warn(`表情包任务超时作废：会话=${tagId(job.chat || job.key || '-')} 状态=${job.status}`);
@@ -263,6 +290,7 @@ class StickerService {
       if (job.emotion !== 'pack:' + id || !ACTIVE.has(job.status)) continue;
       job.status = job.status === 'sending' ? 'unconfirmed' : 'cancelled';
       job.error = '资源包已变化';
+      job.finishedAt = this.now();
       this._note(job, job.status);
     }
   }
@@ -316,7 +344,7 @@ class StickerService {
     }
     const exact = /^图[:：]/.test(category);
     const { mode, fallback } = meanings.settings(this.config);
-    if (exact ? mode === 'category' : mode !== 'category' && !fallback) return null;
+    if (!exact && mode !== 'category' && !fallback) return null;
     if ([...this.jobs.values()].filter(j => ACTIVE.has(j.status)).length >= 20) return null;
     const hit = exact
       ? meanings.resolve(this.config, category, choice)
@@ -365,17 +393,21 @@ class StickerService {
     const file = stickers.choose(stickers.imagesFor(stickers.stickerDir(this.config, this.config.root), emotion), this.rng);
     return this.add({ emotion, path: file }, chat, '', '', 'queued', attribution);
   }
-  enqueueImage(file, chat, attribution = null) {
+  enqueueImage(file, chat, attribution = null, chatUsername = '') {
     this.requireEnabled();
     chat = String(chat || '').trim();
     if (!chat || chat.length > 160 || /[\r\n\x00-\x1f]/.test(chat)) throw fail('请输入明确的目标会话名称');
+    // chat 是显示名、chatUsername 才是桥接定位用的 canonical wxid；
+    // 不传 chatUsername 时保持旧调用方（按唯一显示名定位）的原行为。
+    const canonical = String(chatUsername || '').trim();
     const root = stickers.stickerDir(this.config, this.config.root);
     if (!stickers.regularFile(file, root)) throw fail('图片文件已删除或不安全');
     const owner = attribution && attribution.pluginId ? attribution.pluginId : '';
+    const targets = new Set([chat, canonical].filter(Boolean));
     const existing = [...this.jobs.values()].find(j => ACTIVE.has(j.status) && (j.pluginId || '') === owner
-      && (j.chat === chat || j.chatUsername === chat));
+      && (targets.has(j.chat) || targets.has(j.chatUsername)));
     if (existing) return { ...existing, deduplicated: true };
-    return this.add({ emotion: stickers.extraKey('梗Wiki'), path: file }, chat, '', '', 'queued', attribution);
+    return this.add({ emotion: stickers.extraKey('梗Wiki'), path: file }, chat, canonical, '', 'queued', attribution);
   }
 
   enqueueFile(source, chat, chatName = '', attribution = null) {
@@ -394,10 +426,15 @@ class StickerService {
     const target = path.join(directory, hash + ext);
     if (!fs.existsSync(target)) fs.copyFileSync(original, target);
     const owner = attribution && attribution.pluginId ? attribution.pluginId : '';
+    // 第二个参数是 canonical 会话 id，第三个才是显示名：add() 的
+    // job.chat 给桥接当显示名、job.chatUsername 当定位用户名，不能写反。
+    const canonical = String(chat || '').trim();
+    const display = String(chatName || '').trim() || canonical;
+    const identity = canonical || display;
     const existing = [...this.jobs.values()].find(job => ACTIVE.has(job.status)
-      && (job.pluginId || '') === owner && job.path === target && job.chat === chat);
+      && (job.pluginId || '') === owner && job.path === target && (job.chatUsername || job.chat) === identity);
     if (existing) return { ...existing, deduplicated: true };
-    return this.add({ emotion: stickers.extraKey('plugin-image'), path: target }, chat, chatName, '', 'queued', attribution);
+    return this.add({ emotion: stickers.extraKey('plugin-image'), path: target }, display, canonical, '', 'queued', attribution);
   }
   pending() {
     this.requireEnabled();
@@ -412,6 +449,7 @@ class StickerService {
       job.status = 'cancelled';
       job.error = '插件授权已撤回，任务已取消';
       job.at = this.now();
+      job.finishedAt = this.now();
       this._note(job, 'cancelled');
       throw fail(job.error, 403);
     }
@@ -423,7 +461,9 @@ class StickerService {
       || !stickers.regularFile(job.path, dir)
       || (job.imageHash && (meanings.imageHash(job.path, dir) !== job.imageHash
         || (!packed && meanings.lookup(this.config, job.path)?.metadata.enabled === false)))) {
-      job.status = 'failed'; job.error = '表情包文件已删除或不安全'; this._note(job, 'failed'); throw fail(job.error);
+      job.status = 'failed'; job.error = '表情包文件已删除或不安全';
+      job.finishedAt = this.now();
+      this._note(job, 'failed'); throw fail(job.error);
     }
     job.status = 'sending';
     this.logger?.info('[sticker] stage=claim result=sending job=' + job.id);
@@ -440,6 +480,7 @@ class StickerService {
     if (job.status !== 'reserved') throw fail('任务已领取或结束，不能取消预留任务', 409);
     job.status = 'cancelled';
     job.error = 'reply_delivery_stopped';
+    job.finishedAt = this.now();
     this._note(job, 'cancelled');
     this.logger?.info('[sticker] stage=cancel result=cancelled job=' + job.id + ' reason=reply_delivery_stopped');
     return { ...job };
@@ -452,6 +493,9 @@ class StickerService {
     if (!TERMINAL.has(status)) throw fail('无效的发送状态');
     job.status = status;
     job.error = String(error || '').slice(0, 500);
+    // 创建时间 at 只用于超时判定；完成时间必须等真正进入终态才写，
+    // 否则插件查到的 finishedAt 在排队/发送中也会是一个像“已完成”的时间。
+    job.finishedAt = this.now();
     if (job.key && ['confirmed', 'unconfirmed'].includes(status)) {
       this.recent.set(job.key, [...(this.recent.get(job.key) || []), job.path].slice(-10));
     }

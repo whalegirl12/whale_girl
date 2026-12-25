@@ -7,6 +7,7 @@ const POPUP_SECTION = /^### 更新弹窗摘要[ \t]*\r?\n([\s\S]*?)(?=^### |$(?!
 // 版本标题下的发布状态行（已发布 / 未发布 / 随下一版发布）是给维护者看的，
 // 不该进 GitHub / 更新弹窗正文。
 const RELEASED_MARKER = /^>[ \t]*(?:已发布|未发布|未单独发布)[^\r\n]*(?:\r?\n)?/gm;
+const INSTALL_GUIDANCE = '### 安装说明\n\n精简升级包（文件名含 `-slim`）仅供启动器内检查更新时使用；手动下载、首次安装、迁移或修复请使用完整安装包。';
 
 function versionNotes(changelog, version) {
   const escaped = String(version).replace(/^v/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -18,7 +19,7 @@ function versionNotes(changelog, version) {
 function releaseNotes(changelog, version) {
   const details = versionNotes(changelog, version).replace(POPUP_SECTION, '').trim();
   if (!details) throw new Error('没有找到该版本的详细更新说明');
-  return details;
+  return `${details}\n\n${INSTALL_GUIDANCE}`;
 }
 
 function popupSummary(changelog, version) {

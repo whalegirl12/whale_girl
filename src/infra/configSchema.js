@@ -27,6 +27,7 @@ const FIELDS = {
   'vision.apiKey': API_KEY_SPEC,
   'voice.apiKey': API_KEY_SPEC,
   'websearch.deepseek.apiKey': API_KEY_SPEC,
+  'websearch.tavily.apiKey': API_KEY_SPEC,
   'websearch.qwen.apiKey': API_KEY_SPEC,
   'websearch.zhihu.accessSecret': API_KEY_SPEC,
   // ---- 服务 ----
@@ -58,6 +59,7 @@ const FIELDS = {
   'deepseek.maxTokens': { type: 'int', min: 16, max: 32768 },
   'deepseek.frequencyPenalty': { type: 'float', min: -2, max: 2 },
   'deepseek.presencePenalty': { type: 'float', min: -2, max: 2 },
+  'deepseek.timeoutMs': { type: 'int', min: 1000, max: 600000 },
   // 通义千问是否先「思考」再回答：默认 false（快）；难问题想让它想一会儿就设 true。
   'deepseek.thinking': { type: 'bool' },
 
@@ -68,6 +70,8 @@ const FIELDS = {
   'group.cooldownSec': { type: 'int', min: 0, max: 3600 },
   'group.maxRepliesPerMinute': { type: 'int', min: 5, max: 30 },
   'group.silentMinutes': { type: 'int', min: 1, max: 10080 },
+  'group.addressModel': { type: 'bool' },
+  'group.addressTimeoutMs': { type: 'int', min: 500, max: 30000 },
   'group.engagedMinutes': { type: 'int', min: 1, max: 1440 },
   'group.masterAlwaysReply': { type: 'bool' },
 
@@ -132,6 +136,7 @@ const FIELDS = {
   // 搜索 API 总开关：关闭时不调用任何第三方搜索 API，本地搜索仍照常执行。
   'websearch.api.enabled': { type: 'bool' },
   'websearch.api.followChat': { type: 'bool' },
+  'websearch.timeoutMs': { type: 'int', min: 1000, max: 30000 },
   'websearch.zhihu.dailyLimit': { type: 'int', min: 0, max: 100000 },
   // 环境块（提示词里的 <env>）：地点只到区，时区留空就用系统自己的。
   // 太长的地址一定是把门牌粘进来了，直接拒掉，别等到拼提示词时才截断。
@@ -148,6 +153,14 @@ const FIELDS = {
   'moments.autoLike': { type: 'bool' },
   'moments.autoLikeMaxPerDay': { type: 'int', min: 0, max: 20 },
   'moments.autoReadEveryHours': { type: 'int', min: 0, max: 24 },
+  // 主动评论好友动态：只评论名单内的联系人；名单为空时只评论主人。
+  'moments.autoComment': { type: 'bool' },
+  'moments.autoCommentMaxPerDay': { type: 'int', min: 0, max: 20 },
+  'moments.autoCommentMinGapMinutes': { type: 'int', min: 5, max: 1440 },
+  'moments.autoCommentMaxChars': { type: 'int', min: 4, max: 80 },
+  'moments.autoCommentTargets': { type: 'string', maxLen: 8000 },
+  'moments.autoCommentWindow': { type: 'string', maxLen: 20 },
+  'moments.autoCommentUseImage': { type: 'bool' },
   'moments.publishFeatureEnabled': { type: 'bool' },
   'moments.publishEnabled': { type: 'bool' },
   'moments.publishWithImage': { type: 'bool' },
@@ -171,6 +184,7 @@ const FIELDS = {
   'wechat.linuxSendEnabled': { type: 'bool' },
   'wechat.bgSend.enabled': { type: 'bool' },
   'wechat.bgSend.charGapMs': { type: 'int', min: 20, max: 80 },
+  'wechat.staleAfterSec': { type: 'int', min: 60, max: 86400 },
   // 后台通道的固定等待（秒，见 bridge/bg_sender.py 的 TIMING）：默认值线上实测过，
   // 放出来是为了「想快一点」不用改代码；0 也合法（=完全不等）。
   'wechat.bgSend.timing.gatePulse': { type: 'float', min: 0, max: 3 },

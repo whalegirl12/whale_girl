@@ -23,6 +23,31 @@ test('语音识别默认启用并跟随主模型，手动服务仍保留', () =>
   assert.ok(Number(DEFAULT_CONFIG.voice.maxSeconds) >= 30);
 });
 
+test('Node 语音能力快照只公开安全的火山 TTS 配置字段', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-feature-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'data'));
+    fs.writeFileSync(path.join(dir, 'data', 'voice-send.json'), JSON.stringify({
+      Provider: 'volcengine', Model: 'clone', Voice: 'clone-id',
+      StandardVoice: 'standard-id', CloneVoice: 'clone-id', Speed: 1.4,
+      ApiKey: 'must-not-leak',
+    }));
+    const feature = require('../src/services/features/voice').create({ config: { paths: { dataDir: path.join(dir, 'data') } } });
+    const snapshot = feature['voice.settings@1']();
+    assert.equal(snapshot.config.Provider, 'volcengine');
+    assert.equal(snapshot.config.Model, 'clone');
+    assert.equal(snapshot.config.StandardVoice, 'standard-id');
+    assert.equal(snapshot.config.CloneVoice, 'clone-id');
+    assert.equal(snapshot.config.Speed, 1.4);
+    assert.doesNotMatch(JSON.stringify(snapshot), /must-not-leak/);
+    assert.equal(snapshot.config.ApiKey, undefined);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('桥接遇到语音不再直接丢掉，而是先转文字', () => {
   assert.doesNotMatch(bridge, /已移除语音功能/);
   assert.match(bridge, /def transcribe_voice/);

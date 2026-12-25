@@ -22,7 +22,8 @@ RestartSec=5s
 TimeoutStopSec=45s
 UMask=0077
 NoNewPrivileges=yes
-PrivateTmp=yes
+# The attached host X11 session may use /tmp/.X11-unix.
+PrivateTmp=no
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=@DATA_HOME@ @CONFIG_HOME@ %t/whale-girl

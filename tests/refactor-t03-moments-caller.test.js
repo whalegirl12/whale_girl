@@ -50,7 +50,8 @@ function fixture(t, moments, confirmedAccount = '') {
             ? Number(m.publishMaxPerDay) : 1,
         };
       },
-      status() { return { revision: events.filter(name => name === 'publisherReconcile').length }; },
+      // 与真实 MomentsPublisher.status() 的公开投影一致（moments.settings@1 输出 schema 会校验形状）。
+      status() { return { nextCheckAt: null, status: 'idle', count: 0, preview: '', category: '', image: false, imageReason: '', error: '' }; },
       reconcile() { events.push('publisherReconcile'); },
     },
     moments: { startAutoRead() { events.push('startAutoRead'); } },
@@ -89,7 +90,8 @@ test('online partial publish-settings omits absent maxPerDay and preserves its c
   const { status, response } = await post(f, { featureEnabled: true, enabled: false, withImage: false, interval: 8 });
   assert.equal(status, 200);
   assert.equal(response.ok, true);
-  assert.equal(response.revision, 1);
+  // status 字段来自 publisher.status()，应与 publish settings 一起合并回响应（旧夹具用已不在真实契约里的 revision）。
+  assert.equal(response.status, 'idle');
   assert.equal(f.events.filter(name => name === 'publisherReconcile').length, 1);
   const saved = JSON.parse(fs.readFileSync(f.file, 'utf8'));
   assert.equal(saved.moments.publishFeatureEnabled, true);

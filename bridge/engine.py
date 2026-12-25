@@ -200,6 +200,15 @@ def _publish_runtime_config(cfg, snapshot):
     globals().update(values)
     set_system_senders(SYSTEM_SENDER_NAMES)
     bridge_log.set_level(LOG_LEVEL)
+    # Media senders use the same timing table as text sending. Configure it
+    # when publishing startup/hot-reloaded settings, not only after a text
+    # message happens to be sent first.
+    if os.name == 'nt':
+        try:
+            import bg_sender
+            bg_sender.configure(BG_SEND, state_file=os.path.join(ROOT, 'data', 'wechat-encoding.json'))
+        except Exception as exc:
+            log('后台发送配置应用失败：', type(exc).__name__)
     CURRENT_CONFIG, CONFIG_SNAPSHOT = cfg, snapshot
 
 

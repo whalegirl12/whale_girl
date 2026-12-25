@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'package:flutter/services.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -6,6 +8,8 @@ import '../../data/config/launcher_ui_config.dart';
 import '../../data/theme/launcher_theme_package.dart' show LauncherChromeTokens;
 import '../tokens/launcher_tokens.dart';
 import '../../app/launcher_theme.dart' show LauncherTheme;
+
+part 'launcher_menu.dart';
 
 /// Saves only user edits; loading values into controllers never marks a form dirty.
 class AutoSaveForm extends StatefulWidget {
@@ -87,6 +91,8 @@ class AutoSaveFormState extends State<AutoSaveForm> {
   @override
   void dispose() {
     _timer?.cancel();
+    // 页面切换会销毁表单；把最后一次编辑同步提交，避免 debounce 尚未触发就丢失。
+    if (hasPendingChanges) unawaited(flush());
     AutoSaveForm._forms.remove(this);
     super.dispose();
   }
@@ -632,18 +638,22 @@ class LauncherModelField extends StatelessWidget {
       onChanged: onChanged,
       suffix: candidates.isEmpty
           ? null
-          : PopupMenuButton<String>(
+          : LauncherMenu<String>(
               tooltip: '选择模型',
+              menuWidth: 310,
               onSelected: (value) {
                 controller.text = value;
                 onChanged?.call(value);
                 AutoSaveForm.of(context)?.changed(immediate: true);
               },
-              itemBuilder: (_) => [
+              items: [
                 for (final value in candidates)
-                  PopupMenuItem(value: value, child: Text(value))
+                  LauncherMenuItem(
+                      value: value,
+                      checked: value == controller.text,
+                      child: Text(value))
               ],
-              icon: const Icon(Icons.arrow_drop_down),
+              child: const Icon(Icons.expand_more, size: 18),
             ));
 }
 
@@ -715,11 +725,13 @@ class LauncherCombo extends StatelessWidget {
     this.enabled = true,
     this.autoSave = true,
     this.itemLabels = const <String, String>{},
+    this.optionBuilder,
   });
 
   final String value;
   final List<String> items;
   final Map<String, String> itemLabels;
+  final Widget Function(String, bool)? optionBuilder;
   final ValueChanged<String?>? onChanged;
   final double? width;
   final bool enabled;
@@ -730,41 +742,48 @@ class LauncherCombo extends StatelessWidget {
     final theme = LauncherTheme.of(context);
     final c = theme.colors;
     final tokens = theme.tokens;
+    final active = enabled && onChanged != null && items.isNotEmpty;
+    final hasValue = items.contains(value);
     return SizedBox(
       width: width,
       height: tokens.dropdownHeight,
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: items.contains(value) ? value : null,
-          hint: Text('请选择',
-              style: TextStyle(
-                  color: c.dim,
-                  fontSize: tokens.font('input', LauncherTokens.body, 'size'))),
-          isExpanded: true,
-          dropdownColor: c.popupBg,
-          borderRadius: BorderRadius.circular(tokens.dropdownRadius),
-          padding: EdgeInsets.symmetric(horizontal: tokens.dropdownPadding),
-          icon: Icon(Icons.keyboard_arrow_down,
-              size: tokens.font('icon', 16, 'size'), color: c.muted),
-          style: TextStyle(
-              color: c.text,
-              fontSize: tokens.font('menu', LauncherTokens.body, 'size'),
-              fontWeight: tokens.fontWeight('menu', 400)),
-          items: items
-              .map((item) => DropdownMenuItem<String>(
-                    value: item,
-                    child: Text(itemLabels[item] ?? item,
-                        overflow: TextOverflow.ellipsis),
-                  ))
-              .toList(),
-          onChanged: enabled && onChanged != null
-              ? (value) {
-                  onChanged!(value);
-                  if (autoSave) {
-                    AutoSaveForm.of(context)?.changed(immediate: true);
-                  }
-                }
-              : null,
+      child: Opacity(
+        opacity: active ? 1 : .5,
+        child: LauncherMenu<String>(
+          enabled: active,
+          items: [
+            for (final item in items)
+              LauncherMenuItem(
+                  value: item,
+                  checked: item == value,
+                  child: optionBuilder?.call(item, item == value) ??
+                      Text(itemLabels[item] ?? item)),
+          ],
+          onSelected: (next) {
+            onChanged!(next);
+            if (autoSave && context.mounted) {
+              AutoSaveForm.of(context)?.changed(immediate: true);
+            }
+          },
+          child: Ink(
+            decoration: BoxDecoration(
+                color: c.fieldBg,
+                border: Border.all(color: c.fieldBorder),
+                borderRadius: BorderRadius.circular(tokens.dropdownRadius)),
+            padding: EdgeInsets.symmetric(horizontal: tokens.dropdownPadding),
+            child: Row(children: [
+              Expanded(
+                  child: Text(hasValue ? itemLabels[value] ?? value : '请选择',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          color: hasValue ? c.text : c.dim,
+                          fontSize: tokens.font(
+                              'input', LauncherTokens.body, 'size')))),
+              Icon(Icons.expand_more,
+                  size: tokens.font('icon', 16, 'size'), color: c.muted),
+            ]),
+          ),
         ),
       ),
     );
@@ -911,27 +930,28 @@ class PageHeader extends StatelessWidget {
           for (final action in visible)
             Padding(padding: const EdgeInsets.only(left: 8), child: action),
           if (hidden.isNotEmpty)
-            PopupMenuButton<int>(
+            LauncherMenu<int>(
               tooltip: '更多操作',
+              menuWidth: 230,
               onSelected: (index) {
                 final action = hidden[index];
                 if (action is LauncherButton) action.onPressed?.call();
               },
-              itemBuilder: (context) => <PopupMenuEntry<int>>[
+              items: [
                 for (var i = 0; i < hidden.length; i++)
                   if (hidden[i] case final LauncherButton action)
-                    PopupMenuItem<int>(
+                    LauncherMenuItem<int>(
                         value: i,
                         enabled: action.onPressed != null,
                         child: Text(action.label))
                   else
-                    PopupMenuItem<int>(enabled: true, child: hidden[i]),
+                    LauncherMenuItem<int>(enabled: true, child: hidden[i]),
               ],
               child: const Padding(
                   padding: EdgeInsets.fromLTRB(12, 7, 0, 7),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Text('更多'),
-                    Icon(Icons.arrow_drop_down, size: 18),
+                    Icon(Icons.expand_more, size: 18),
                   ])),
             ),
         ],

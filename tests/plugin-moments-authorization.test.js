@@ -60,7 +60,7 @@ function fixture(t, { messages = [] } = {}) {
     paths: { dataDir: root },
     moments: {
       publishFeatureEnabled: true,
-      publishEnabled: false,
+      publishEnabled: true,
       publishIntervalHours: 6,
       publishMaxPerDay: 1,
       publishWithImage: false,
@@ -258,6 +258,53 @@ test('发表授权在异步生成期间撤权即取消；同包重签不能让�
   assert.equal(f.publisher.job, null);
   assert.equal(f.publisher.status().status, 'cancelled');
   assert.equal(f.publisher.status().error, 'grant_revoked');
+});
+
+test('插件发表遵守定时开关与每日自动额度，领取后计入用量且确定失败归还额度', async t => {
+  const f = fixture(t, {
+    messages: [
+      { role: 'user', ts: Date.now(), text: '今天学会了一首新曲子' },
+      { role: 'user', ts: Date.now(), text: '咖啡有点苦但心情不错' },
+      { role: 'user', ts: Date.now(), text: '把书桌终于收拾干净了' },
+    ],
+  });
+  const plugin = caller('auth-1');
+  f.runtime.config.moments.publishEnabled = false;
+  assert.deepEqual(
+    await f.dispatcher.invokeHost('moments.publish@1', { action: 'test', withImage: false }, { plugin }),
+    { ok: false, code: 'feature_disabled' },
+    '插件不能绕过未开启的定时发表开关',
+  );
+  assert.equal(f.publisher.job, null);
+  assert.equal(f.publisher.generating, false);
+
+  f.runtime.config.moments.publishEnabled = true;
+  f.publisher.save({ day: f.publisher.today(), count: 1 });
+  assert.deepEqual(
+    await f.dispatcher.invokeHost('moments.publish@1', { action: 'test', withImage: false }, { plugin }),
+    { ok: false, code: 'daily_limit' },
+    '插件不能借 manual 标志突破每日上限',
+  );
+  assert.equal(f.publisher.job, null);
+  assert.equal(f.publisher.generating, false);
+
+  // 同一天额度清零后允许开始；生成完成后的任务按自动任务计入额度。
+  f.publisher.save({ day: f.publisher.today(), count: 0, lastSource: 0 });
+  assert.deepEqual(
+    await f.dispatcher.invokeHost('moments.publish@1', { action: 'test', withImage: false }, { plugin }),
+    { ok: true, status: 'generating', confirmed: false },
+  );
+  await sleep();
+  await sleep();
+  assert.ok(f.publisher.job, '生成应进入队列');
+  assert.equal(f.publisher.job.manual, false);
+  assert.equal(f.publisher.job.query.manual, false);
+  const claimed = await f.dispatcher.invokeHost('moments.claim@1', { account: 'acc' });
+  assert.equal(claimed.job.id, f.publisher.job.id);
+  assert.equal(f.publisher.dailyCount(), 1);
+  assert.equal(f.publisher.complete({ id: claimed.job.id, account: 'acc', publishStatus: 'failed' }), true);
+  assert.equal(f.publisher.dailyCount(), 0, '明确失败才归还自动额度');
+  assert.equal(f.publisher.status().status, 'failed');
 });
 
 test('未领取的插件发表任务撤权后取消，不能由桥接再领取', t => {

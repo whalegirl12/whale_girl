@@ -147,7 +147,7 @@ function makeRuntime() {
   return { root, runtime, cleanup: () => fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 80 }) };
 }
 
-test('诊断页的现在/心情/活动按 env.timezone，和提示词看同一个时区', (t) => {
+test('诊断页的现在按 env.timezone，和提示词看同一个时区', (t) => {
   const { debugState } = require('../src/services/debug');
   const { runtime, cleanup } = makeRuntime();
   t.after(cleanup);
@@ -167,8 +167,8 @@ test('诊断页的现在/心情/活动按 env.timezone，和提示词看同一�
   const out = debugState(runtime, { now: Date.UTC(2026, 0, 1, 15, 0) });
   assert.match(out.nowLabel, /10:00/);
   assert.match(out.nowLabel, /周四/);
-  assert.ok(out.mood && out.mood.name);
-  assert.ok(out.activity);
+  assert.equal(Object.hasOwn(out, 'mood'), false);
+  assert.equal(Object.hasOwn(out, 'activity'), false);
 });
 
 test('日记的文件名和到点判断按 env.timezone，而不是系统本地时间', async (t) => {

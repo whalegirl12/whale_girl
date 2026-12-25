@@ -58,4 +58,17 @@ function talkingToOthers({ msg, text, guardOn = true, names = [] }) {
   return /(他|她|楼上|楼下|那谁|某人|刚才那个)/.test(s) && !/你|你们/.test(s);
 }
 
-module.exports = { herNames, namedHerIn, isAddressed, filterSelfMentions, talkingToOthers };
+// 上一条来自另一位群友时，短句里的“你”可能已经换了对象。
+// 只约束隐式接话，不靠昵称比较身份，也不把公开提问当成私人对话。
+function groupTarget({ msg, text, previous, nowMs }) {
+  if (msg.addressedToBot || msg.replyToBot || msg.atMe) return 'bot';
+  if (msg.mentionedNames?.length) return 'other';
+  if (/大家|各位|你们|有人知道|谁知道|群里/.test(text)) return 'group';
+  if (msg.replyToUserId || msg.replyToName) return 'other';
+  if (previous?.role === 'user' && previous.uid && msg.senderId
+      && previous.uid !== msg.senderId && nowMs >= previous.ts && nowMs - previous.ts < 90000
+      && /你|您/.test(text) && text.length <= 60) return 'side_chat';
+  return 'unknown';
+}
+
+module.exports = { groupTarget, herNames, namedHerIn, isAddressed, filterSelfMentions, talkingToOthers };

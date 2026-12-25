@@ -40,6 +40,35 @@ class FakeOpener:
         return self.response
 
 
+class BridgeLinuxHeartbeatTests(unittest.TestCase):
+    def test_heartbeat_reports_detected_system_ffmpeg(self):
+        with mock.patch.object(daemon, "image_ffmpeg", return_value="/usr/bin/ffmpeg") as which, \
+             mock.patch.object(daemon, "_post", return_value={"ok": True}) as post:
+            daemon._heartbeat(
+                None,
+                123,
+                token="fixture",
+                atspi_ready=False,
+                db_ready=False,
+                state_code="database_unavailable",
+            )
+        which.assert_called_once_with()
+        self.assertTrue(post.call_args.args[1]["ffmpeg"])
+
+    def test_heartbeat_reports_missing_ffmpeg(self):
+        with mock.patch.object(daemon, "image_ffmpeg", return_value=None), \
+             mock.patch.object(daemon, "_post", return_value={"ok": True}) as post:
+            daemon._heartbeat(
+                None,
+                123,
+                token="fixture",
+                atspi_ready=False,
+                db_ready=False,
+                state_code="database_unavailable",
+            )
+        self.assertFalse(post.call_args.args[1]["ffmpeg"])
+
+
 @unittest.skipUnless(sys.platform == "linux", "requires Linux file permissions")
 class BridgeLinuxDaemonTests(unittest.TestCase):
     def test_supervised_bridge_waits_for_actual_login_before_key_scan(self):

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,9 +10,50 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/launcher_theme.dart';
+import '../../app/theme/theme_load_deadline.dart';
+import '../../app/theme/theme_runtime_subscription.dart';
 import '../../data/theme/launcher_executable_theme.dart';
 import '../../data/theme/launcher_theme_html.dart';
+import '../../data/theme/theme_web_document.dart';
+import '../../data/theme/theme_resource_uri.dart';
+import '../../data/theme/theme_sdk.dart';
 import 'launcher_widgets.dart';
+
+class ThemeHostRequest {
+  const ThemeHostRequest({required this.id, required this.payload});
+
+  final String id;
+  final Map<String, Object?> payload;
+}
+
+ThemeHostRequest? parseThemeHostRequest(Object? value) {
+  if (value is! Map ||
+      value.length != 3 ||
+      value['id'] is! String ||
+      !RegExp(r'^[a-zA-Z0-9_-]{1,96}$').hasMatch(value['id'] as String) ||
+      value['method'] is! String ||
+      value['params'] is! Map) {
+    return null;
+  }
+  return ThemeHostRequest(
+    id: value['id'] as String,
+    payload: <String, Object?>{
+      'method': value['method'],
+      'params': value['params'],
+    },
+  );
+}
+
+Map<String, Object?> correlateThemeHostResponse(String id, Object? value) {
+  if (value is! Map || value.keys.any((key) => key is! String)) {
+    return <String, Object?>{
+      'id': id,
+      'ok': false,
+      'error': <String, Object?>{'code': 'INVALID_RESPONSE'},
+    };
+  }
+  return <String, Object?>{...Map<String, Object?>.from(value), 'id': id};
+}
 
 class LauncherThemeSurfaceHost extends StatelessWidget {
   const LauncherThemeSurfaceHost({
@@ -20,12 +62,24 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
     required this.surface,
     required this.page,
     required this.onNavigate,
+    this.onThemeRequest,
+    this.onThemeAsyncRequest,
+    this.onThemeFailure,
+    this.onThemeReady,
+    this.stateChanges,
+    this.readStorageChange,
   });
 
   final LauncherExecutableTheme theme;
   final LauncherThemeSurface surface;
   final String page;
   final ValueChanged<String> onNavigate;
+  final Map<String, Object?> Function(Object?)? onThemeRequest;
+  final FutureOr<Map<String, Object?>> Function(Object?)? onThemeAsyncRequest;
+  final VoidCallback? onThemeFailure;
+  final FutureOr<void> Function()? onThemeReady;
+  final Listenable? stateChanges;
+  final Map<String, Object?>? Function()? readStorageChange;
 
   @override
   Widget build(BuildContext context) {
@@ -38,6 +92,13 @@ class LauncherThemeSurfaceHost extends StatelessWidget {
       LauncherThemeSurfaceEngine.html => _HtmlSurface(
           theme: theme,
           surface: surface,
+          onThemeRequest: onThemeRequest,
+          onThemeAsyncRequest: onThemeAsyncRequest,
+          onThemeFailure: onThemeFailure,
+          onThemeReady: onThemeReady,
+          page: page,
+          stateChanges: stateChanges,
+          readStorageChange: readStorageChange,
         ),
       LauncherThemeSurfaceEngine.widget => _WidgetSpecSurface(
           theme: theme,
@@ -90,31 +151,152 @@ class _DartSurface extends StatelessWidget {
 }
 
 class _HtmlSurface extends StatefulWidget {
-  const _HtmlSurface({required this.theme, required this.surface});
+  const _HtmlSurface(
+      {required this.theme,
+      required this.surface,
+      this.onThemeRequest,
+      this.onThemeAsyncRequest,
+      this.onThemeFailure,
+      this.onThemeReady,
+      this.stateChanges,
+      this.readStorageChange,
+      required this.page});
 
   final LauncherExecutableTheme theme;
   final LauncherThemeSurface surface;
+  final Map<String, Object?> Function(Object?)? onThemeRequest;
+  final FutureOr<Map<String, Object?>> Function(Object?)? onThemeAsyncRequest;
+  final VoidCallback? onThemeFailure;
+  final FutureOr<void> Function()? onThemeReady;
+
+  final String page;
+
+  final Listenable? stateChanges;
+  final Map<String, Object?>? Function()? readStorageChange;
 
   @override
   State<_HtmlSurface> createState() => _HtmlSurfaceState();
 }
 
 class _HtmlSurfaceState extends State<_HtmlSurface> {
+  InAppWebViewController? _controller;
+
+  @override
+  void didUpdateWidget(covariant _HtmlSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final controller = _controller;
+    // 壳层每次重建都会生成桥接回调，订阅读取最新 widget 即可；重订阅会重复发送初始事件。
+    if (controller != null &&
+        !_failureReported &&
+        (oldWidget.stateChanges != widget.stateChanges ||
+            (oldWidget.onThemeRequest == null) !=
+                (widget.onThemeRequest == null))) {
+      _subscribe(controller);
+    }
+  }
+
+  late final ThemeLoadDeadline _loadDeadline;
+  ThemeRuntimeSubscription? _subscription;
   String? _script;
   late final String _html;
+  late final _document = Platform.isWindows
+      ? ThemeWebDocument(widget.theme, widget.surface.entry, _html)
+      : null;
   String? _error;
+  bool _failureReported = false;
+
+  void _reportFailure() {
+    _loadDeadline.cancel();
+    if (_failureReported) return;
+    _failureReported = true;
+    final onThemeFailure = widget.onThemeFailure;
+    if (onThemeFailure == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) onThemeFailure();
+    });
+  }
+
+  @override
+  void dispose() {
+    _loadDeadline.cancel();
+    _subscription?.stop();
+    super.dispose();
+  }
+
+  void _subscribe(InAppWebViewController controller) {
+    _subscription?.stop();
+    final source = widget.stateChanges;
+    final request = widget.onThemeRequest;
+    if (!mounted || source == null || request == null) return;
+    _subscription = ThemeRuntimeSubscription(
+      source: source,
+      readStatus: () => widget.onThemeRequest!(
+          {'method': 'runtime.getStatus', 'params': <String, Object?>{}}),
+      readSettings: () => widget.onThemeRequest!(
+          {'method': 'settings.get', 'params': <String, Object?>{}}),
+      readNavigation: () => widget.onThemeRequest!(
+          {'method': 'navigation.getCurrent', 'params': <String, Object?>{}}),
+      readStorageChange: () => widget.readStorageChange?.call(),
+      emit: (status) {
+        if (!mounted) return;
+        controller
+            .evaluateJavascript(
+                source:
+                    "window.dispatchEvent(new CustomEvent('whale:runtime.changed', {detail: ${jsonEncode(status)}}));")
+            .catchError((Object _) => null);
+      },
+      emitSettings: (settings) {
+        if (!mounted) return;
+        controller
+            .evaluateJavascript(
+                source:
+                    "window.dispatchEvent(new CustomEvent('whale:settings.changed', {detail: ${jsonEncode(settings)}}));")
+            .catchError((Object _) => null);
+      },
+      emitNavigation: (navigation) {
+        if (!mounted) return;
+        controller
+            .evaluateJavascript(
+                source:
+                    "window.dispatchEvent(new CustomEvent('whale:navigation.changed', {detail: ${jsonEncode(navigation)}}));")
+            .catchError((Object _) => null);
+      },
+      emitStorageChange: (change) {
+        if (!mounted) return;
+        controller
+            .evaluateJavascript(
+                source:
+                    "window.dispatchEvent(new CustomEvent('whale:storage.changed', {detail: ${jsonEncode(change)}}));")
+            .catchError((Object _) => null);
+      },
+    )..start();
+  }
 
   @override
   void initState() {
     super.initState();
+    _loadDeadline = ThemeLoadDeadline(onTimeout: () {
+      if (!mounted || _failureReported) return;
+      _subscription?.stop();
+      setState(() => _error = '主题加载超时，请检查 WebView、入口及脚本');
+      _reportFailure();
+    })
+      ..start(creatingView: Platform.isWindows);
     try {
-      _html = secureLauncherThemeHtml(
-        File(widget.theme.absolutePath(widget.surface.entry))
-            .readAsStringSync(),
-      );
+      var source = File(widget.theme.absolutePath(widget.surface.entry))
+          .readAsStringSync();
+      if (widget.onThemeRequest != null) {
+        final head = RegExp(r'<head\b[^>]*>', caseSensitive: false);
+        final sdk = '<script>$themeSdkScript</script>';
+        source = head.hasMatch(source)
+            ? source.replaceFirstMapped(head, (m) => '${m[0]}$sdk')
+            : '$sdk$source';
+      }
+      _html = secureLauncherThemeHtml(source);
     } catch (error) {
       _error = '$error';
       _html = '';
+      _reportFailure();
     }
     if (widget.surface.script.isNotEmpty) {
       try {
@@ -122,6 +304,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
             .readAsStringSync();
       } catch (error) {
         _error = '$error';
+        _reportFailure();
       }
     }
   }
@@ -146,16 +329,92 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
   @override
   Widget build(BuildContext context) {
     if (_error != null) {
-      return LauncherCard(child: SelectableText('主题脚本读取失败：$_error'));
+      return LauncherCard(
+          child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          SelectableText('主题界面加载失败：$_error'),
+          if (widget.onThemeRequest != null)
+            TextButton(
+                onPressed: () => widget.onThemeRequest!({
+                      'method': 'navigation.openNative',
+                      'params': {'page': widget.page},
+                    }),
+                child: const Text('打开原生页面')),
+        ],
+      ));
     }
     return InAppWebView(
-      initialData: InAppWebViewInitialData(
-        data: _html,
-        baseUrl: WebUri(Uri.directory(
-          p.normalize(Directory(widget.theme.installDirectory).absolute.path),
-          windows: Platform.isWindows,
-        ).toString()),
-      ),
+      onWebViewCreated: (controller) async {
+        if (!mounted || _failureReported) return;
+        _controller = controller;
+        _loadDeadline.start();
+        if (widget.onThemeRequest != null) {
+          controller.addJavaScriptHandler(
+              handlerName: 'whaleTheme',
+              callback: (List<dynamic> args) async {
+                if (!mounted || args.length != 1) {
+                  return {
+                    'ok': false,
+                    'error': {'code': 'INVALID_REQUEST'}
+                  };
+                }
+                final request = parseThemeHostRequest(args.single);
+                if (request == null) {
+                  return {
+                    'ok': false,
+                    'error': {'code': 'INVALID_REQUEST'}
+                  };
+                }
+                final id = request.id;
+                final payload = request.payload;
+                if (payload['method'] == 'theme.ready' &&
+                    (payload['params'] as Map).isEmpty) {
+                  if (_failureReported) {
+                    return {
+                      'id': id,
+                      'ok': false,
+                      'error': {'code': 'THEME_INACTIVE'}
+                    };
+                  }
+                  _loadDeadline.cancel();
+                  await widget.onThemeReady?.call();
+                  // 激活后的第一批业务请求需要使用更新后的桥接权限。
+                  if (mounted &&
+                      widget.onThemeReady != null &&
+                      widget.stateChanges == null) {
+                    await WidgetsBinding.instance.endOfFrame;
+                  }
+                  return {'id': id, 'ok': true, 'result': null};
+                }
+                final response =
+                    await (widget.onThemeAsyncRequest?.call(payload) ??
+                        widget.onThemeRequest!(payload));
+                return correlateThemeHostResponse(id, response);
+              });
+        }
+        // Windows 在创建原生视图时先导航后注册通道，首个资源请求会丢失。
+        final document = _document;
+        if (document != null) {
+          try {
+            await controller.loadUrl(
+                urlRequest: URLRequest(url: WebUri(document.url.toString())));
+          } catch (_) {
+            if (!mounted) return;
+            setState(() => _error = '无法打开主题入口');
+            _reportFailure();
+          }
+        }
+      },
+      initialData: _document != null
+          ? null
+          : InAppWebViewInitialData(
+              data: _html,
+              baseUrl: WebUri(themeDocumentBaseUri(
+                widget.theme.absolutePath(widget.surface.entry),
+                windows: Platform.isWindows,
+              ).toString()),
+            ),
       initialSettings: InAppWebViewSettings(
         javaScriptEnabled: true,
         allowFileAccess: true,
@@ -167,6 +426,7 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
         useShouldInterceptRequest: true,
       ),
       shouldInterceptRequest: (controller, request) async {
+        if (_document != null) return _document.respond(request.url);
         if (_allowsUri(request.url)) return null;
         return WebResourceResponse(
           data: Uint8List(0),
@@ -178,19 +438,37 @@ class _HtmlSurfaceState extends State<_HtmlSurface> {
       },
       shouldOverrideUrlLoading: (controller, action) async {
         final uri = action.request.url;
-        return uri?.scheme == 'file' && _allowsUri(uri)
+        return (_document?.isEntry(uri) ??
+                (uri?.scheme == 'file' && _allowsUri(uri)))
             ? NavigationActionPolicy.ALLOW
             : NavigationActionPolicy.CANCEL;
       },
       onLoadStop: (controller, url) async {
         final script = _script;
         if (script != null && script.trim().isNotEmpty) {
-          await controller.evaluateJavascript(source: script);
+          try {
+            await controller.evaluateJavascript(source: script);
+          } catch (error) {
+            if (!mounted) return;
+            _subscription?.stop();
+            setState(() => _error = '$error');
+            _reportFailure();
+            return;
+          }
         }
+        if (!mounted || _failureReported) return;
+        if (widget.onThemeReady == null) _loadDeadline.cancel();
+        _subscribe(controller);
+      },
+      onLoadStart: (controller, url) {
+        _subscription?.stop();
+        if (!_failureReported) _loadDeadline.start();
       },
       onReceivedError: (controller, request, error) {
-        if (request.isForMainFrame ?? false) {
+        if (mounted && (request.isForMainFrame ?? false)) {
+          _subscription?.stop();
           setState(() => _error = '${error.description} (${error.type})');
+          _reportFailure();
         }
       },
     );

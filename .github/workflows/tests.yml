@@ -46,7 +46,8 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: pwsh
         run: |
-          $files = @(git diff --name-only ${{ github.event.pull_request.base.sha }} HEAD)
+          # main 前进后事件中的 base.sha 可能已不在两层浅克隆中；第一父提交就是实际合并基线。
+          $files = @(git diff --name-only HEAD^1 HEAD)
           if ($LASTEXITCODE -ne 0) { throw '无法判断 PR 改动' }
           $ciChanged = $files -match '^(\.github/workflows/tests\.yml|scripts/test-tasks\.(js|json))$'
           function Matches([string[]]$patterns) {
@@ -93,7 +94,7 @@ jobs:
       - name: Python 依赖（Node / Python 桥接回归）
         if: always() && (matrix.suite == 'node' || matrix.suite == 'python')
         shell: pwsh
-        run: python -m pip install --disable-pip-version-check --quiet numpy pillow cryptography requests
+        run: python -m pip install --disable-pip-version-check --quiet numpy pillow cryptography requests psutil
       - name: 准备 actionlint（检查由共用任务执行）
         if: always() && matrix.suite == 'node'
         shell: pwsh
@@ -135,69 +136,124 @@ jobs:
           "ACTIONLINT_PATH=$actionlint" >> $env:GITHUB_ENV
 
       - name: 环境版本
+        id: environment
         if: always() && matrix.suite == 'node'
+        continue-on-error: true
         shell: pwsh
         run: node scripts/test-tasks.js --task environment --report artifacts/test-tasks/environment.json
 
       - name: workflow 静态检查（actionlint）
+        id: actionlint
         if: always() && matrix.suite == 'node'
+        continue-on-error: true
         shell: pwsh
         run: node scripts/test-tasks.js --task actionlint --report artifacts/test-tasks/actionlint.json
 
       - name: 分层依赖（谁可以 require 谁）
+        id: layers
         if: always() && matrix.suite == 'node'
+        continue-on-error: true
         shell: pwsh
         run: node scripts/test-tasks.js --task layers --report artifacts/test-tasks/layers.json
 
       - name: 发布自检
+        id: release-check
         if: always() && matrix.suite == 'node'
+        continue-on-error: true
         shell: pwsh
         run: node scripts/test-tasks.js --task release-check --report artifacts/test-tasks/release-check.json
 
       - name: 隐私扫描（文本 + 二进制）
+        id: privacy
         if: always() && matrix.suite == 'node'
+        continue-on-error: true
         shell: pwsh
         run: node scripts/test-tasks.js --task privacy --report artifacts/test-tasks/privacy.json
 
       - name: Python 测试依赖核验
+        id: python-dependencies
         if: always() && (matrix.suite == 'node' || matrix.suite == 'python')
+        continue-on-error: true
         shell: pwsh
         run: node scripts/test-tasks.js --task python-dependencies --report artifacts/test-tasks/python-dependencies.json
 
       - name: Node 单元测试（零 npm 依赖，含 Python 桥接回归）
+        id: node-tests
         if: always() && matrix.suite == 'node'
+        continue-on-error: true
+        env:
+          WHALE_NODE_TEST_CONCURRENCY: '1'
         shell: pwsh
         run: node scripts/test-tasks.js --task node-tests --report artifacts/test-tasks/node-tests.json
 
       - name: Python 单元测试
+        id: python-tests
         if: always() && matrix.suite == 'python' && (github.event_name != 'pull_request' || steps.changed.outputs.python == 'true')
+        continue-on-error: true
         shell: pwsh
         run: node scripts/test-tasks.js --task python-tests --report artifacts/test-tasks/python-tests.json
 
       - name: 桥接自检（零焦点发送 / 消息调度）
+        id: bridge-selftests
         if: always() && matrix.suite == 'python' && (github.event_name != 'pull_request' || steps.changed.outputs.python == 'true')
+        continue-on-error: true
         shell: pwsh
         run: node scripts/test-tasks.js --task bridge-selftests --report artifacts/test-tasks/bridge-selftests.json
 
       - name: 启动冒烟（--doctor）
+        id: doctor
         if: always() && matrix.suite == 'node'
+        continue-on-error: true
         shell: pwsh
         run: node scripts/test-tasks.js --task doctor --report artifacts/test-tasks/doctor.json
 
       - name: Flutter 静态分析
+        id: flutter-analyze
         if: always() && matrix.suite == 'flutter' && (github.event_name != 'pull_request' || steps.changed.outputs.flutter == 'true')
+        continue-on-error: true
         shell: pwsh
         run: node scripts/test-tasks.js --task flutter-analyze --report artifacts/test-tasks/flutter-analyze.json
 
       - name: Flutter 单元与组件回归
+        id: flutter-test
         if: always() && matrix.suite == 'flutter' && (github.event_name != 'pull_request' || steps.changed.outputs.flutter == 'true')
+        continue-on-error: true
         shell: pwsh
         run: node scripts/test-tasks.js --task flutter-test --report artifacts/test-tasks/flutter-test.json
 
       - name: Flutter 资源编译检查
+        id: launcher-build
         if: always() && matrix.suite == 'flutter' && (github.event_name != 'pull_request' || steps.changed.outputs.flutter == 'true')
+        continue-on-error: true
         shell: pwsh
         run: node scripts/test-tasks.js --task launcher-build --report artifacts/test-tasks/launcher-build.json
+
+      - name: 汇总回归错误
+        if: always()
+        shell: pwsh
+        env:
+          TASK_OUTCOMES: >-
+            environment=${{ steps.environment.outcome }};
+            actionlint=${{ steps.actionlint.outcome }};
+            layers=${{ steps.layers.outcome }};
+            release-check=${{ steps.release-check.outcome }};
+            privacy=${{ steps.privacy.outcome }};
+            python-dependencies=${{ steps.python-dependencies.outcome }};
+            node-tests=${{ steps.node-tests.outcome }};
+            python-tests=${{ steps.python-tests.outcome }};
+            bridge-selftests=${{ steps.bridge-selftests.outcome }};
+            doctor=${{ steps.doctor.outcome }};
+            flutter-analyze=${{ steps.flutter-analyze.outcome }};
+            flutter-test=${{ steps.flutter-test.outcome }};
+            launcher-build=${{ steps.launcher-build.outcome }}
+        run: |
+          $errors = @($env:TASK_OUTCOMES -split ';' | Where-Object { $_ -match '=failure$' })
+          if ($errors.Count -gt 0) {
+            $names = ($errors -replace '=failure$', '') -join ', '
+            Write-Output "::error title=回归错误::以下任务失败，但已完成其余任务：$names"
+            exit 1
+          }
+          Write-Output '所有已选择的回归任务均已完成。'
 
   # 必需检查名保持不变：分支保护引用的是「测试 / 分层 / 编译」，
   # 所以用这个只做汇总的 job 收口，子 job 的名字可以随便改。

@@ -1,0 +1,12 @@
+{
+  "format": "whale-plugin/1",
+  "kind": "theme",
+  "id": "html-partial-theme",
+  "name": "设置卡片主题",
+  "author": "Whale Girl",
+  "version": "1.0.1",
+  "minAppVersion": "4.5.0",
+  "description": "只替换设置页和状态页的 HTML 局部主题。",
+  "entry": "theme.json",
+  "runtime": "theme-runtime"
+}

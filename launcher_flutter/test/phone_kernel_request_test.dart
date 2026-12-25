@@ -69,6 +69,37 @@ class _Api extends LauncherApi {
 }
 
 void main() {
+  test('评论助手允许查询状态和五种受限操作', () async {
+    final api = _Api();
+    addTearDown(api.close);
+    for (final action in [
+      'snapshot',
+      'settings',
+      'check',
+      'generate',
+      'reply',
+      'ignore'
+    ]) {
+      final result = await handlePhoneKernelRequest(api, {
+        'method': action == 'snapshot' ? 'GET' : 'POST',
+        'path': '/api/moments/comments/$action',
+        if (action != 'snapshot') 'body': {'account': 'test'},
+      });
+      expect(result['ok'], true);
+    }
+    expect(api.getCalls.length, 1);
+    expect(api.postCalls.length, 5);
+    for (final type in ['user', 'group']) {
+      final result = await handlePhoneKernelRequest(api, {
+        'method': 'GET',
+        'path': '/api/wechat/contacts',
+        'query': {'q': '小鱼&', 'type': type},
+      });
+      expect(result['ok'], type == 'user');
+    }
+    expect(Uri.parse(api.getCalls.last.$1).queryParameters['q'], '小鱼&');
+  });
+
   test('只代理白名单内的内核 GET/POST 并传递固定超时', () async {
     final api = _Api();
     addTearDown(api.close);

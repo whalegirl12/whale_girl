@@ -48,10 +48,12 @@ class PolicyTests(unittest.TestCase):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as root:
                 data = Path(root) / 'data'; data.mkdir()
                 (data / 'voice-send.json').write_text('{"Enabled":true}')
+                calls = []
                 class Process:
                     pid = 1
                     done = False
                     def __init__(self, args, **kwargs):
+                        calls.append(args)
                         self.path = args[-1]
                         Path(self.path + '.ready').write_text('ready')
                     def poll(self): return 0 if self.done else None
@@ -61,6 +63,9 @@ class PolicyTests(unittest.TestCase):
                         return 0
                 with patch.object(v.subprocess, 'Popen', Process):
                     self.assertEqual(v.deliver(root, '模型原始回复', 1, lambda: '测试群', lambda *a: None, allow_foreground=lambda pid: None), handled)
+                self.assertEqual(calls[0][:3], [v.sys.executable, '-u', str(Path(root) / 'bridge' / 'voice_worker.py')])
+                self.assertEqual(calls[0][3], root)
+                self.assertTrue(calls[0][4].startswith(str(data / 'voice-send-jobs')))
                 self.assertEqual(list((data / 'voice-send-jobs').iterdir()), [])
     def test_prepare_failure_falls_back_before_recording(self):
         with tempfile.TemporaryDirectory() as root:
@@ -108,7 +113,8 @@ class LatencyTests(unittest.TestCase):
         fn=next(n for _p, tree in _TREES for n in ast.walk(tree)
                 if isinstance(n,ast.FunctionDef) and n.name=='send_voice_reply')
         self.assertFalse(any(isinstance(n,ast.With) for n in fn.body))
-        call=fn.body[-1].value
+        call=next(n for n in ast.walk(fn) if isinstance(n, ast.Call)
+                  and isinstance(n.func, ast.Attribute) and n.func.attr == 'deliver')
         self.assertTrue(any(k.arg=='send_lock' for k in call.keywords))
 
     def test_other_chat_can_send_while_synthesizing_and_recording_is_exclusive(self):

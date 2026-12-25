@@ -4,6 +4,7 @@
  * 提醒的 HTTP 接口。
  *
  *   GET  /api/reminders          启动器列表（本机）
+ *   POST /api/reminders/create   创建一条（本机）
  *   POST /api/reminders/cancel   取消一条（本机）
  *   GET  /api/reminders/due      桥接来领到点的（只允许本机 + 桥接 token）
  *   POST /api/reminders/ack      桥接回执（只允许本机 + 桥接 token）
@@ -44,16 +45,38 @@ module.exports = function register(router) {
         ok: true,
         // 列表投影是启动器专用的（带 wxid/name/attempts/error 等界面字段），
         // 与插件契约 reminders.list@1 的精简投影故意不同，所以这里仍读服务层投影。
+        // 本机管理豁免（M-12）：见 docs/统一调度规范.md「本机管理路由的直调豁免清单」。
         items: service.list(),
         // 规则跟主动搭话同源同语义，但存在 config.reminder.*，界面也独立
         rules: out.rules,
       });
     }
 
+    // HTML 主题通过桌面启动器先取得原生确认，再复用提醒领域能力创建任务。
+    if (info.pathname === '/api/reminders/create' && method === 'POST') {
+      const body = await readBody(req) || {};
+      try {
+        const out = await hostCall(runtime, 'reminders.create@1', {
+          chatId: body.chatId,
+          text: body.text,
+          at: body.at,
+          chatType: body.chatType,
+        });
+        return json(res, 200, { ok: true, item: {
+          id: out.id, dueAt: out.dueAt, status: out.status,
+        } });
+      } catch (error) {
+        return json(res, Number(error?.statusCode) || 400, {
+          ok: false, error: String(error?.code || error?.message || '提醒创建失败'),
+        });
+      }
+    }
+
     if (info.pathname === '/api/reminders/cancel' && method === 'POST') {
       const body = await readBody(req);
       // 取消的失败载荷和成功载荷都是「整条 item」，与插件契约 reminders.cancel@1（{ok,id}）不同，
       // 走能力会改变启动器依赖的响应体，因此这一条留在路由里调服务层。
+      // 本机管理豁免（M-12）：见 docs/统一调度规范.md「本机管理路由的直调豁免清单」。
       const out = service.cancel(body && body.id);
       if (!out.ok) return json(res, out.statusCode || 400, out);
       runtime.logger.info(`提醒已取消：id=${out.item.id} ${textMeta(out.item.text)}`);

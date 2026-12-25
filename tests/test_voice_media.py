@@ -1,4 +1,5 @@
 import hashlib
+import ctypes
 import importlib.util
 import json
 import os
@@ -27,6 +28,136 @@ HOST_SPEC.loader.exec_module(host)
 
 
 class VoiceMediaTest(unittest.TestCase):
+    @staticmethod
+    def _wav():
+        payload = b"\0\0" * 16000
+        return (b"RIFF" + struct.pack("<I", 36 + len(payload)) + b"WAVE"
+                + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16)
+                + b"data" + struct.pack("<I", len(payload)) + payload)
+
+    def test_volcengine_standard_clone_request_and_speed(self):
+        pcm = b"\0\0" * 32000
+
+        class Response:
+            status_code = 200
+            def iter_content(self, _size):
+                import base64
+                event = json.dumps({"code": 0, "data": base64.b64encode(pcm).decode()}).encode() + b"\n"
+                yield event[:11]
+                yield event[11:] + b'{"code":20000000,"message":"ok","data":null}'
+
+        class Session:
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def post(self, url, **kwargs):
+                self.url, self.kwargs = url, kwargs
+                return Response()
+
+        for mode, voice, resource, rate in (
+            ("standard", "zh_female_vv_uranus_bigtts", "seed-tts-2.0", 50),
+            ("clone", "iclv_custom_123", "seed-icl-2.0", -25),
+        ):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as root:
+                session = Session()
+                settings = {"Provider": "volcengine", "Model": mode, "Voice": voice,
+                            "Speed": 1.5 if mode == "standard" else 0.75}
+                with mock.patch.object(media, "_session", return_value=session):
+                    result = media.synthesize(settings, "test-key", "测试内容", str(Path(root) / "out.wav"))
+                request = session.kwargs
+                self.assertEqual(session.url, media.VOLCENGINE_BASE)
+                self.assertEqual(request["headers"]["X-Api-Key"], "test-key")
+                self.assertEqual(request["headers"]["X-Api-Resource-Id"], resource)
+                body = request["json"]["req_params"]
+                self.assertEqual(body["speaker"], voice)
+                if mode == "clone":
+                    self.assertEqual(body["model"], "seed-tts-2.0-standard")
+                self.assertEqual(body["audio_params"]["speech_rate"], rate)
+                self.assertEqual(body["audio_params"]["format"], "pcm")
+                with wave.open(str(Path(root) / "out.wav"), "rb") as output:
+                    self.assertEqual((output.getnchannels(), output.getsampwidth(), output.getframerate()), (1, 2, 24000))
+                    self.assertEqual(output.getnframes(), 32000)
+                self.assertTrue(result["HttpStatus"] == 200)
+
+    def test_volcengine_catalog_and_sanitized_errors(self):
+        self.assertEqual(media.catalog("volcengine", "", True, "播客")[0]["Id"], "zh_male_shenyeboke_uranus_bigtts")
+        self.assertEqual(media.catalog("volcengine", "", True, "Vv_")[0]["Name"], "Vivi 2.0")
+        self.assertEqual(media.catalog("volcengine", "", True, "", "clone"), [])
+        self.assertNotIn("sensitive", str(media._volc_error(403, "clone", "sensitive")))
+        with tempfile.TemporaryDirectory() as root, self.assertRaisesRegex(ValueError, "复刻"):
+            media.save_settings(root, {"Provider": "volcengine", "Model": "clone", "CloneVoice": ""})
+
+    def test_volcengine_settings_keep_separate_mode_voices_and_speed_bounds(self):
+        legacy = media.normalize_settings({"Provider": "volcengine", "Model": "clone", "Voice": "legacy-clone-id"})
+        self.assertEqual(legacy["CloneVoice"], "legacy-clone-id")
+        self.assertEqual(legacy["Voice"], "legacy-clone-id")
+        with tempfile.TemporaryDirectory() as root:
+            value = media.normalize_settings({"Provider": "volcengine", "Model": "clone",
+                                              "StandardVoice": "standard-id", "CloneVoice": "clone-id",
+                                              "Speed": 1.25})
+            self.assertEqual(value["Voice"], "clone-id")
+            self.assertEqual(value["StandardVoice"], "standard-id")
+            self.assertEqual(value["Speed"], 1.25)
+            with self.assertRaisesRegex(ValueError, "语速"):
+                media.save_settings(root, {**value, "Speed": 2.1})
+
+    def test_volcengine_phone_settings_round_trip(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(
+                host.voice_media, "list_audio_devices", return_value=[{"id": "out", "name": "Output"}]), mock.patch.object(
+                host.voice_media, "save_key"), mock.patch.object(
+                host.voice_media, "load_key", return_value="fixture-key"):
+            body = dict(action="voice-save", provider="volcengine", model="clone", voice="clone-id",
+                        standardVoice="standard-id", cloneVoice="clone-id", speed=1.3,
+                        device="out", probability=25, timeout=85, groups=True, privateChats=True,
+                        hotkey="Ctrl+Alt", instructions="", apiKey="")
+            host.run(root, body)
+            loaded = media.load_settings(root)
+            self.assertEqual(loaded["Provider"], "volcengine")
+            self.assertEqual(loaded["Model"], "clone")
+            self.assertEqual(loaded["Voice"], "clone-id")
+            self.assertEqual(loaded["StandardVoice"], "standard-id")
+            self.assertEqual(loaded["CloneVoice"], "clone-id")
+            self.assertEqual(loaded["Speed"], 1.3)
+
+    def test_win64_input_union_matches_windows_input_size(self):
+        if ctypes.sizeof(ctypes.c_void_p) == 8:
+            self.assertEqual(ctypes.sizeof(worker.INPUT), 40)
+        fields = {name for name, _ in worker.INPUT_UNION._fields_}
+        self.assertEqual(fields, {"ki", "mi"})
+        self.assertEqual(
+            ctypes.sizeof(worker.INPUT_UNION),
+            max(ctypes.sizeof(worker.KEYBDINPUT), ctypes.sizeof(worker.MOUSEINPUT)),
+        )
+
+    def test_playback_position_finishes_when_media_ended_is_missing(self):
+        from datetime import timedelta
+        class Player:
+            def __init__(self):
+                self.playback_session = SimpleNamespace(
+                    playback_state=4, position=timedelta(0), natural_duration=timedelta(seconds=1.0))
+                self.current_state = "playing"
+                self.closed = False
+            def add_media_ended(self, callback): self.ended = callback
+            def add_media_failed(self, callback): self.failed = callback
+            def set_uri_source(self, uri): pass
+            def play(self): self.playback_session.position = timedelta(seconds=1.0)
+            def pause(self): pass
+            def close(self): self.closed = True
+        player = Player()
+        devices = SimpleNamespace(create_from_id_async=mock.AsyncMock(return_value=SimpleNamespace()))
+        playback = SimpleNamespace(MediaPlayer=lambda: player, MediaPlayerState=SimpleNamespace(CLOSED="closed", PAUSED=4))
+        with tempfile.TemporaryDirectory() as root:
+            audio = Path(root) / "short.wav"
+            with wave.open(str(audio), "wb") as output:
+                output.setnchannels(1); output.setsampwidth(2); output.setframerate(16000)
+                output.writeframes(b"\0\0" * 16000)
+            with mock.patch.dict(sys.modules, {
+                "winrt.windows.devices.enumeration": SimpleNamespace(DeviceInformation=devices),
+                "winrt.windows.foundation": SimpleNamespace(Uri=lambda value: value),
+                "winrt.windows.media.playback": playback,
+            }), mock.patch.object(media, "validate_wave", return_value=1.0):
+                media._media_player_play(str(audio), "device", lambda: None, lambda: False)
+        self.assertTrue(player.closed)
+
     def test_synthesis_timeout_matches_worker(self):
         with tempfile.TemporaryDirectory() as root:
             for seconds in (5, 85, 90):
@@ -106,10 +237,13 @@ class VoiceMediaTest(unittest.TestCase):
                 "Voice": "stella",
                 "RecordingHotkey": "ctrl+alt",
             }
-            self.assertEqual(host.run(root, {"action": "save", "settings": value}), {"ok": True})
+            saved = host.run(root, {"action": "save", "settings": value})
+            self.assertTrue(saved["ok"])
+            self.assertEqual(saved["settings"]["Provider"], "deepseek")
             with mock.patch.object(host.voice_media, "list_audio_devices", return_value=[]):
                 loaded = host.run(root, {"action": "load"})
             self.assertEqual(loaded["settings"]["RecordingHotkey"], "Ctrl+Alt")
+            self.assertEqual(loaded["deviceError"], "")
             choices = host.run(
                 root,
                 {"action": "voices", "provider": "deepseek", "key": "fixture"},
@@ -142,6 +276,13 @@ class VoiceMediaTest(unittest.TestCase):
                     action="voice-save", provider="deepseek", model="deepseek-tts", voice="stella",
                     device="out", probability=30, timeout=5, groups=True, privateChats=True, hotkey="Ctrl+Alt",
                 ))
+
+    def test_device_enumeration_error_is_available_to_launcher(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(
+                host.voice_media, "list_audio_devices", side_effect=OSError("fixture device enumeration failure")):
+            result = host.run(root, {"action": "load"})
+            self.assertEqual(result["devices"], [])
+            self.assertEqual(result["deviceError"], "OSError: fixture device enumeration failure")
 
     def test_phone_voice_fields_and_validation(self):
         with tempfile.TemporaryDirectory() as root, mock.patch.object(

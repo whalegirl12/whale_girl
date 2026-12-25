@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "id": "html-light-example",
+  "name": "极简白",
+  "author": "Whale Girl",
+  "version": "1.0.1",
+  "type": "full",
+  "compatibility": {
+    "sdk": "^1.0.0",
+    "platforms": [
+      "windows",
+      "linux",
+      "macos"
+    ]
+  },
+  "permissions": [
+    "runtime.control",
+    "storage",
+    "persona.read",
+    "persona.write",
+    "window",
+    "reminders.read",
+    "reminders.write",
+    "stickers.read",
+    "stickers.write",
+    "diagnostics.read",
+    "plugins.read",
+    "voice.read",
+    "voice.write",
+    "moments.read",
+    "moments.write",
+    "persona.content.read",
+    "persona.content.write",
+    "reminders.settings.read",
+    "reminders.settings.write"
+  ],
+  "settings": [
+    {
+      "key": "compactStatus",
+      "type": "boolean",
+      "label": "紧凑状态表格",
+      "default": false
+    },
+    {
+      "key": "rowDensity",
+      "type": "number",
+      "label": "状态行间距",
+      "default": 1,
+      "min": 0.7,
+      "max": 1.3
+    }
+  ],
+  "colors": {
+    "accent": "#2456B8",
+    "background": "#F4F6F8",
+    "surface": "#FFFFFF",
+    "text": "#19242F",
+    "muted": "#536171",
+    "border": "#CDD4DD",
+    "field": "#FFFFFF"
+  },
+  "ui": {
+    "layout": "full",
+    "engine": "html",
+    "entry": "ui/index.html",
+    "script": "ui/app.js",
+    "fallback": "native",
+    "assets": [
+      "ui/style.css"
+    ]
+  }
+}

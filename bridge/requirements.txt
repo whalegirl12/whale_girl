@@ -3,8 +3,7 @@
 # wechatauto 由仓库 vendor/wechatauto 提供，不走 pip（见 vendor/README.md）；
 # 源码直跑桥接时把 vendor 加进 PYTHONPATH。
 #
-# 下面这些是 vendor dist-info 里 Requires-Dist 的全集：以前由 wechatauto-replica 传递安装，
-# 现在必须显式列出，漏一个桥接就 import 失败。版本与 scripts/build-runtime.ps1 的 $Packages 保持一致。
+# 源码开发环境用 OpenCV，安装包由构建脚本复制 bridge/compat/cv2 代替。
 psutil==7.2.2
 pywin32==312
 requests==2.34.2
@@ -14,13 +13,17 @@ colorama==0.4.6
 Pillow==13.0.0
 pyperclip==1.11.0
 cryptography==50.0.2
-winsdk==1.0.0b10
+winrt-Windows.Storage.Streams==3.2.1
+winrt-Windows.Devices.Enumeration==3.2.1
+winrt-Windows.Media.Devices==3.2.1
+winrt-Windows.Foundation==3.2.1
+winrt-Windows.Foundation.Collections==3.2.1
+winrt-Windows.Media.Playback==3.2.1
 winrt-runtime==3.2.1
 winrt-Windows.Media.Ocr==3.2.1
 winrt-Windows.Graphics.Imaging==3.2.1
 winrt-Windows.Storage==3.2.1
 typing-extensions==4.15.0
-imageio-ffmpeg==0.8.1
 zstandard==0.25.0
 opencv-python==5.0.0.93
 pyautogui==0.9.54

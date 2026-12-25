@@ -21,6 +21,7 @@ class Scheduler {
       clearTimeout: (timer) => clearTimeout(timer),
     };
     this.jobs = new Map();
+    this.runningTasks = new Set();
   }
 
   _delay(at) {
@@ -99,7 +100,7 @@ class Scheduler {
   trigger(name) {
     const job = this.jobs.get(name);
     if (!job) return false;
-    void this._run(job);
+    this._startRun(job);
     return true;
   }
 
@@ -115,7 +116,16 @@ class Scheduler {
     }
     // 先排下一轮再执行：函数跑很久也不会把周期拖成「执行时间 + 间隔」。
     if (job.kind === 'every') this._reschedule(job);
-    void this._run(job);
+    this._startRun(job);
+  }
+
+  _startRun(job) {
+    // Register before invoking user code: a synchronous job may itself begin
+    // teardown, which must still see this task in the drain snapshot.
+    const task = Promise.resolve().then(() => this._run(job));
+    this.runningTasks.add(task);
+    task.then(() => this.runningTasks.delete(task), () => this.runningTasks.delete(task));
+    return task;
   }
 
   _reschedule(job) {
@@ -170,6 +180,14 @@ class Scheduler {
   stopAll() {
     const count = this.cancelAll('');
     if (count) this.logger?.debug?.(`scheduler.stopAll count=${count}`);
+    return count;
+  }
+
+  async stopAllAndDrain() {
+    const count = this.stopAll();
+    // Capture after timers are cancelled. _run catches task failures, and allSettled
+    // also keeps this barrier robust if that implementation changes later.
+    await Promise.allSettled([...this.runningTasks]);
     return count;
   }
 }

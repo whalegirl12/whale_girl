@@ -15,7 +15,7 @@ function formatResult(value, { maxChars = 1400 } = {}) {
     const head = `${index + 1}. ${String(item.title || '（无标题）').slice(0, 120)}\n${meta}\n${item.url || ''}\n`;
     const available = maxChars - text.length - head.length - 2;
     if (available < 0) break;
-    const snippet = String(item.snippet || '').slice(0, Math.min(500, available));
+    const snippet = String(item.snippet || '').slice(0, Math.min(item.contentKind === 'article' ? 10000 : 500, available));
     text += head + snippet + '\n\n';
   }
   return text.trim();

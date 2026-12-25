@@ -129,8 +129,9 @@ test('非法 URL 编码返回400，特殊用户标识不能污染其他会话',a
 });
 
 test('正常停止仅压缩记忆一次，重复关闭不重复写快照',async t=>{
- const app=await boot(t);let closes=0;const original=app.runtime.store.close.bind(app.runtime.store);
- app.runtime.store.close=()=>{closes++;original();};
+ const app=await boot(t);let closes=0;const original=app.runtime.store.shutdown.bind(app.runtime.store);
+ // teardown 通过 store.shutdown() 排空后台任务并关闭 store（不是旧的 close 入口）；重复关闭仍只调用一次。
+ app.runtime.store.shutdown=()=>{closes++;return original();};
  await app.close();await app.close();assert.equal(closes,1);
 });
 

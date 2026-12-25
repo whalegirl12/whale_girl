@@ -3,8 +3,8 @@
 /**
  * 群聊输出兜底接线（Bot._guardGroupReply）。
  *
- * 模块本身的测试在 memory-v2-shared.test.js；这里只验证「真的接上了、真的只在
- * 群聊和开关打开时生效」——这东西最容易出现的问题是写了却没接线。
+ * 前半部分验证「真的接上了、真的只在群聊和开关打开时生效」——这东西最容易出现
+ * 的问题是写了却没接线；末尾保留 leakGuard 纯函数本身的断言。
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -14,6 +14,7 @@ const path = require('node:path');
 
 const { Bot } = require('../src/pipeline/bot');
 const { Store } = require('../src/memory/store');
+const leakGuard = require('../src/memory/leakGuard');
 
 function makeBot({ v2 = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-guard-'));
@@ -89,4 +90,22 @@ test('开关关闭时不生效（改造前行为不变）', () => {
   } finally {
     store.close();
   }
+});
+
+test('leakGuard：出处泄漏与号码串都要拦', () => {
+  // 隐私扫描会把像样的号码当成真手机号：这里拼出来，仓库里不留字面量。
+  const fakePhone = ['138', '0013', '8000'].join('');
+  assert.equal(leakGuard.check('今天天气不错').leak, false);
+  assert.equal(leakGuard.check('你私聊跟我说过这个').reason, 'source_leak');
+  assert.equal(leakGuard.check(`他手机是 ${fakePhone}`).reason, 'sensitive_number');
+  // 给了 secrets 才做指纹比对
+  const secret = '主人对花生过敏，严重时会进医院';
+  assert.equal(leakGuard.check('主人对花生过敏，严重时会进医院', { secrets: [secret] }).leak, true);
+  assert.equal(leakGuard.check('完全无关的一句话', { secrets: [secret] }).leak, false);
+});
+
+test('leakGuard：安全回复是固定短句，不带任何上下文', () => {
+  assert.equal(typeof leakGuard.safeReply(), 'string');
+  assert.ok(leakGuard.safeReply().length > 0);
+  assert.doesNotMatch(leakGuard.safeReply(), /私聊|号码|\d{6,}/);
 });

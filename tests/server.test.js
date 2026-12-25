@@ -49,6 +49,22 @@ test('端口发现文件与状态返回实际端口和进程，关停后撤销�
   assert.equal(fs.existsSync(file), false);
 });
 
+test('instance.close 与 server.close(callback) 共用 teardown 完成态', async () => {
+  const app = await boot();
+  let callbackDone = false;
+  const firstClose = app.close();
+  const secondClose = app.close();
+  const returned = app.server.close(err => {
+    assert.ifError(err);
+    callbackDone = true;
+  });
+  assert.equal(returned, app.server);
+  assert.equal(firstClose, secondClose, '并发 instance.close 返回同一完成 Promise');
+  await Promise.all([firstClose, secondClose]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(callbackDone, true, 'Node 风格 callback 在共享 teardown 完成后调用');
+});
+
 test('桌面本机内核遇到占用时由系统另分端口，明确指定的端口仍严格执行', async t => {
   const other = await boot();
   t.after(() => other.close());

@@ -10,6 +10,8 @@ import 'package:whale_launcher/app/launcher_theme.dart';
 import 'package:whale_launcher/data/api/launcher_api.dart';
 import 'package:whale_launcher/data/config/launcher_ui_config.dart';
 import 'package:whale_launcher/data/theme/launcher_theme_package.dart';
+import 'package:whale_launcher/data/theme/theme_top_bar.dart';
+import 'package:whale_launcher/data/theme/launcher_executable_theme.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 import 'package:whale_launcher/ui/shell/launcher_shell.dart';
 import 'package:whale_launcher/ui/tokens/launcher_tokens.dart';
@@ -94,6 +96,61 @@ LauncherAppController _controller(Directory directory) {
 }
 
 void main() {
+  testWidgets('failed full HTML theme automatically restores the native shell',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final directory =
+        Directory.systemTemp.createTempSync('full-theme-recovery-');
+    final controller = _controller(directory);
+    addTearDown(() {
+      controller.dispose();
+      directory.deleteSync(recursive: true);
+    });
+    final package = LauncherThemePackage.parse(
+        utf8.encode(jsonEncode({
+          'schema': 1,
+          'id': 'full-theme-test',
+          'name': 'Full Theme Test',
+          'ui': {
+            'layout': 'full',
+            'engine': 'html',
+            'entry': 'ui/missing.html',
+            'fallback': 'native'
+          },
+        })),
+        allowExecutable: true);
+    controller.activeTheme = package;
+    controller.activeExecutableTheme = LauncherExecutableTheme.parse(
+        package: package,
+        installDirectory: directory.path,
+        archiveFiles: {'ui/missing.html'});
+    controller.snapshot =
+        const LauncherRuntimeSnapshot(nodeUp: true, kernelPid: 4242);
+    await tester.pumpWidget(_shell(controller, const LauncherChromeTokens()));
+    expect(find.text('打开原生界面'), findsNothing);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('full-theme-return')), findsNothing);
+    expect(controller.page, LauncherPage.settings);
+    expect(controller.snapshot.kernelPid, 4242);
+    controller.selectPage(LauncherPage.plugins);
+    await tester.pumpWidget(_shell(controller, const LauncherChromeTokens()));
+    expect(find.byKey(const ValueKey('full-theme-return')), findsNothing);
+    controller.selectPage(LauncherPage.themes);
+    await tester.pumpWidget(_shell(controller, const LauncherChromeTokens()));
+    expect(find.byKey(const ValueKey('full-theme-return')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('full-theme-return')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('full-theme-return')), findsNothing);
+    expect(controller.page, LauncherPage.settings);
+    expect(controller.snapshot.kernelPid, 4242);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 2));
+  });
   testWidgets('theme navigation renders custom labels, icons and groups',
       (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
@@ -174,20 +231,62 @@ void main() {
 
     final settingsX = tester.getCenter(find.byTooltip('设置')).dx;
     final announcementX = tester.getCenter(find.byTooltip('通知')).dx;
-    final themeX = tester.getCenter(find.byTooltip('切换浅色')).dx;
+    expect(find.byTooltip('外观与主题'), findsNothing);
     final restartX = tester.getCenter(find.byTooltip('重启')).dx;
     final powerX =
         tester.getCenter(find.byIcon(Icons.power_settings_new_rounded)).dx;
-    expect(settingsX, lessThan(announcementX));
-    expect(announcementX, lessThan(themeX));
-    expect(themeX, lessThan(restartX));
+    expect(settingsX, lessThan(restartX));
+    expect(announcementX, lessThan(settingsX));
     expect(restartX, lessThan(powerX));
 
-    final hiddenStatusTokens = _chromeTokens(showStatus: false);
+    List<Rect> positions() => [
+          for (final finder in [
+            find.byIcon(Icons.star_rounded),
+            find.text('v9.9.9'),
+            for (final label in ['查看内核、桥接与微信状态', '通知', '设置', '重启', '启动'])
+              find.byTooltip(label)
+          ])
+            tester.getRect(find.descendant(
+                of: find.byKey(const ValueKey('launcher-top-bar')),
+                matching: finder))
+        ];
+    final before = positions();
+    final skin = ThemeTopBar.parse('''
+      <template id="whale-topbar" style="background:#112233;color:#112233;height:1px">
+        <button data-slot="power" style="position:absolute;left:0;display:none">开始</button>
+        <span data-slot="brand" style="opacity:0">非常非常长的标题不能推动其它按钮</span>
+      </template>''');
+    controller.activeExecutableTheme = LauncherExecutableTheme(
+        package: LauncherThemePackage.parse(utf8.encode(
+            '{"schema":1,"id":"test-bar","name":"Test","colors":{"accent":"#2266AA"}}')),
+        installDirectory: directory.path,
+        surfaces: const [],
+        topBar: skin);
+    await tester.pumpWidget(_shell(controller,
+        _chromeTokens(showStatus: false, actions: const ['power'])));
+    await tester.pump();
+    expect(find.text('开始'), findsOneWidget);
+    final brand = find.text('非常非常长的标题不能推动其它按钮');
+    expect(tester.widget<Text>(brand).style!.color, Colors.white);
+    expect(positions(), before);
+    tester.view.physicalSize = const Size(880, 660);
+    await tester.pump();
+    expect(positions(), hasLength(before.length));
+    expect(tester.takeException(), isNull);
+    controller.activeExecutableTheme = null;
+    tester.view.physicalSize = const Size(1440, 900);
+    await tester.pumpWidget(_shell(controller, tokens));
+    await tester.pump();
+    await tester.ensureVisible(find.text('外观与主题'));
+    await tester.tap(find.text('外观与主题'));
+    await tester.pump();
+    expect(controller.page, LauncherPage.themes);
+    final hiddenStatusTokens =
+        _chromeTokens(showStatus: false, actions: const ['power']);
     await tester.pumpWidget(_shell(controller, hiddenStatusTokens));
     await tester.pump();
     expect(find.text('Whale Theme'), findsOneWidget);
-    expect(find.byTooltip('查看内核、桥接与微信状态'), findsNothing);
+    expect(find.byTooltip('查看内核、桥接与微信状态'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

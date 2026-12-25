@@ -36,6 +36,7 @@ function getText(url, opts = {}) {
   if (opts.signal?.aborted) return Promise.reject(searchError('aborted'));
   if (budget <= 0) return Promise.reject(searchError('deadline_exceeded'));
   const deadline = performance.now() + budget;
+  const cookies = new Map();
   const visit = (target, redirects = 0) => new Promise((resolve, reject) => {
     let req, response, timer;
     let settled = false;
@@ -58,11 +59,27 @@ function getText(url, opts = {}) {
     try {
       const parsed = new URL(target);
       if (parsed.protocol !== 'https:') return finish(searchError('unsupported_protocol'));
+      const jar = cookies.get(parsed.origin) || new Map();
+      const cookie = [...jar.values()].filter(entry => parsed.pathname.startsWith(entry.path))
+        .map(entry => entry.pair).join('; ');
       req = https.get(parsed.toString(), { headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/125.0 Safari/537.36',
-        'Accept-Language': 'zh-CN,zh;q=0.9', Accept: 'text/html,application/json,*/*', ...(opts.headers || {}),
+        'Accept-Language': 'zh-CN,zh;q=0.9', Accept: 'text/html,application/json,*/*',
+        ...(cookie ? { Cookie: cookie } : {}), ...(opts.headers || {}),
       } }, res => {
         response = res;
+        // 同源跳转依赖服务端刚设置的会话；不将 Cookie 带到其他站点或后续搜索。
+        for (const line of res.headers['set-cookie'] || []) {
+          const parts = String(line).split(';');
+          const pair = parts.shift().trim();
+          const equal = pair.indexOf('=');
+          if (equal <= 0) continue;
+          const name = pair.slice(0, equal);
+          const path = (parts.find(part => /^\s*path=/i.test(part)) || 'Path=/').split('=').slice(1).join('=').trim();
+          if (parts.some(part => /^\s*max-age=0\s*$/i.test(part))) jar.delete(name);
+          else jar.set(name, { pair, path: path.startsWith('/') ? path : '/' });
+        }
+        cookies.set(parsed.origin, jar);
         res.on('error', err => finish(err));
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           res.destroy();

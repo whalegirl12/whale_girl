@@ -2,8 +2,8 @@
 
 There is deliberately no navigation, visibility/foreground manipulation, OCR,
 retry, or dependency on WeChatGUI.send_image. The operator must already have
-opened the unique target in the pinned foreground main window. The transport
-may focus its verified empty input once. Missing UIA evidence means no Enter.
+opened the unique target in the pinned main window. Background mode uses
+the owned file picker; only foreground mode may focus the empty input.
 """
 import hashlib
 import json
@@ -154,6 +154,52 @@ def _contacts(db, key):
     return [row for row in rows if isinstance(row, dict)]
 
 
+def _lookup_contacts(db, key):
+    """按 wxid / 自定义微信号(alias) / 昵称 / 备注查联系人，返回含 alias 的行。
+
+    WeChatDB.search_contact 的结果不含 alias，只看它会漏掉自定义微信号这一种写法；
+    真实运行时直查 contact 表，测试替身没有 _contact_conn 时退回 search_contact。
+    """
+    key = str(key or '').strip()
+    if not key:
+        return []
+    try:
+        conn = db._contact_conn()
+    except Exception:
+        conn = None
+    if conn is None:
+        return _contacts(db, key)
+    try:
+        rows = conn.execute(
+            "SELECT username, alias, nick_name, remark FROM contact "
+            "WHERE username=? OR alias=? COLLATE NOCASE OR nick_name=? OR remark=? LIMIT 50",
+            (key, key, key, key),
+        ).fetchall()
+    except Exception:
+        rows = []
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    if len(rows) >= 50:
+        raise ValueError('contact search is unavailable or truncated')
+    out = []
+    for row in rows:
+        def field(index, name):
+            try:
+                return row[index] if not isinstance(row, dict) else row.get(name)
+            except Exception:
+                return row.get(name) if isinstance(row, dict) else ''
+        out.append({
+            'username': str(field(0, 'username') or '').strip(),
+            'alias': str(field(1, 'alias') or '').strip(),
+            'nick_name': str(field(2, 'nick_name') or '').strip(),
+            'remark': str(field(3, 'remark') or '').strip(),
+        })
+    return out
+
+
 def _input_title(raw):
     # The runtime appends this known accessibility hint, not a recipient name.
     # No substring/partial matching or unread-count stripping is permitted.
@@ -165,13 +211,22 @@ def resolve_target(db, shown, username=''):
 
     No first search hit, substring, group-member alias or cached open-chat name.
     Every admitted alias is checked for collisions across exact contact hits.
+    三号合一：wxid / 自定义微信号(alias) / 昵称 / 备注都能定位到同一个联系人；
+    返回值里的 aliases 也包含微信号，窗口标题显示其中任意一个都能核对通过。
     """
     key = str(username or shown or '').strip()
     if not key:
         raise ValueError('target is empty')
-    hits = _contacts(db, key)
-    exact = [row for row in hits if key in {str(row.get(k) or '').strip()
-                                           for k in ('username', 'nick_name', 'remark')}]
+    hits = _lookup_contacts(db, key)
+    folded = key.lower()
+
+    def exact_match(row):
+        if key in {str(row.get(k) or '').strip() for k in ('username', 'nick_name', 'remark')}:
+            return True
+        alias = str(row.get('alias') or '').strip()
+        return bool(alias) and alias.lower() == folded
+
+    exact = [row for row in hits if exact_match(row)]
     ids = {str(row.get('username') or '').strip() for row in exact}
     ids.discard('')
     filehelper = key in {'filehelper', '文件传输助手'}
@@ -184,17 +239,26 @@ def resolve_target(db, shown, username=''):
         if len(ids) != 1:
             raise ValueError('target cannot be resolved uniquely')
         canonical = next(iter(ids))
-        if username and canonical != str(username).strip():
-            raise ValueError('canonical target does not match requested username')
         row = next(row for row in exact if row.get('username') == canonical)
-        aliases = {canonical, str(row.get('nick_name') or '').strip(), str(row.get('remark') or '').strip()}
+        forms = {canonical, str(row.get('alias') or '').strip(), str(row.get('nick_name') or '').strip(),
+                 str(row.get('remark') or '').strip()}
+        forms = {value for value in forms if value}
+        if username:
+            requested = str(username).strip()
+            if requested.lower() not in {value.lower() for value in forms}:
+                raise ValueError('canonical target does not match requested username')
+        aliases = set(forms)
         aliases.discard('')
     safe = set()
     for alias in aliases:
-        others = _contacts(db, alias)
-        matched = {str(row.get('username') or '').strip() for row in others
-                   if alias in {candidate for k in ('username', 'nick_name', 'remark')
-                                for candidate in (str(row.get(k) or '').strip(), _input_title(row.get(k)))}}
+        others = _lookup_contacts(db, alias)
+        folded_alias = alias.lower()
+        matched = set()
+        for row in others:
+            names = {str(row.get(k) or '').strip() for k in ('username', 'alias', 'nick_name', 'remark')}
+            names |= {_input_title(name) for name in names}
+            if any(name and name.lower() == folded_alias for name in names):
+                matched.add(str(row.get('username') or '').strip())
         if matched - {canonical}:
             continue
         safe.add(alias)
@@ -416,7 +480,7 @@ def quarantined_input_value(gui, hwnd, aliases):
 
 def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                  account_valid, activity_allowed, desktop=None, image_check=None,
-                 sleep=time.sleep, confirm_timeout=5.0):
+                 sleep=time.sleep, confirm_timeout=5.0, sender=None):
     """One paste and at most one Enter; the caller owns send_lock + gui_lock.
 
     gate must reread disk and backend generation. Returns structured evidence,
@@ -442,7 +506,12 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
             # Potentially blocking HTTP/DB work precedes immediate window/title/focus reads.
             if not gate() or not activity_allowed() or not account_valid() or db_identity(db) != identity:
                 return None
-            if (not desktop.foreground(hwnd) or int(getattr(gui, 'main_hwnd', 0)) != hwnd
+            if sender:
+                import bg_media
+                bg_media.check_window(sender)
+                if sender.hwnd != hwnd:
+                    return None
+            if ((not sender and not desktop.foreground(hwnd)) or int(getattr(gui, 'main_hwnd', 0)) != hwnd
                     or not _uia_bound_to(uia, hwnd)
                     or uia._win is None or int(uia._win.NativeWindowHandle) != hwnd
                     or not _alias_match(uia.current_chat(), aliases)):
@@ -452,7 +521,7 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                     or not _alias_match(_input_title(getattr(control, 'Name', '')), aliases)):
                 return None
             aid = str(getattr(control, 'AutomationId', '') or '')
-            if 'chat_input_field' not in aid.split('.') or (require_focus and not desktop.focused(control, hwnd)):
+            if 'chat_input_field' not in aid.split('.') or (not sender and require_focus and not desktop.focused(control, hwnd)):
                 return None
             return control
 
@@ -517,25 +586,39 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
         control = guard(require_focus=False)
         if control is None:
             return result('cancelled', 'before paste: ' + (guard_problem() or 'send gates changed'))
-        if not desktop.focused(control, hwnd):
+        if sender:
+            import bg_media
+            chat = bg_media.exact_chat(bg_media.bg.read_ui(hwnd))
+
+            def verify():
+                if (validate_path(approved, root, image_check)[1] != fingerprint or not guard()):
+                    raise ValueError('attachment gate changed')
+                info = bg_media.bg.read_ui(hwnd)
+                if not _alias_match(chat, aliases) or bg_media.exact_chat(info) != chat or not _is_blank(info['value']):
+                    raise ValueError('attachment target changed')
+                return info
+
+            touched = True
+            bg_media.choose_image(sender, str(approved), verify)
+        elif not desktop.focused(control, hwnd):
             if not _is_blank(desktop.value(control)):
                 return result('cancelled', 'target or draft changed before focusing the chat input')
             desktop.focus(control)
             if guard() is None:
                 return result('failed', 'cannot send yet: ' + (guard_problem() or 'chat input focus could not be verified'))
-        control = guard()
-        if control is None:
-            return result('cancelled', 'before paste: ' + (guard_problem() or 'send gates changed'))
-        if not _is_blank(desktop.value(control)):
-            return result('cancelled', 'input acquired a draft before paste')
-        if not gui.copy_files_to_clipboard([approved]):
-            return result('failed', 'unable to prepare attachment clipboard')
-        control = guard()
-        if control is None or not _is_blank(desktop.value(control)) or not desktop.clipboard_matches(approved):
-            return result('cancelled', 'target/focus/switch/draft/clipboard changed before paste')
-        # Mark uncertain BEFORE calling a side-effectful function (it can partially act then raise).
-        touched = True
-        gui._input.key(0x56, ctrl=True)  # one Ctrl+V; no select-all/delete or paste retry
+        if not sender:
+            control = guard()
+            if control is None:
+                return result('cancelled', 'before paste: ' + (guard_problem() or 'send gates changed'))
+            if not _is_blank(desktop.value(control)):
+                return result('cancelled', 'input acquired a draft before paste')
+            if not gui.copy_files_to_clipboard([approved]):
+                return result('failed', 'unable to prepare attachment clipboard')
+            control = guard()
+            if control is None or not _is_blank(desktop.value(control)) or not desktop.clipboard_matches(approved):
+                return result('cancelled', 'target/focus/switch/draft/clipboard changed before paste')
+            touched = True
+            gui._input.key(0x56, ctrl=True)
         # 群聊缩略图可能晚于私聊出现。只等待已粘贴的同一份附件，不重放粘贴。
         # 每轮核对原账号、窗口、会话和焦点，一旦读到非预期草稿就立即停止。
         value = None
@@ -567,7 +650,12 @@ def guarded_send(gui, uia, hwnd, aliases, path, root, db, username, gate,
                           % evidence,
                           draft_may_remain=True, draft_observed=draft_observed)
         attempted_enter = True
-        gui._input.key(0x0D)  # exactly one Enter, never Ctrl+Enter or retry
+        if sender:
+            if validate_path(approved, root, image_check)[1] != fingerprint:
+                raise ValueError('attachment changed')
+            bg_media.submit_image(sender, chat)
+        else:
+            gui._input.key(0x0D)
         outcome = confirm_delivery(db, username, baseline, identity, gate,
                                    timeout=confirm_timeout, sleep=sleep,
                                    marker=_file_marker(approved))

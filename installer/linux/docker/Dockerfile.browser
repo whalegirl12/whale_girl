@@ -1,6 +1,22 @@
 ARG SELKIES_BASE_IMAGE
 FROM node:24.24.0-bookworm-slim AS whale_node
-FROM ${SELKIES_BASE_IMAGE:-ghcr.io/selkies-project/selkies/base@sha256:8a890be941b2f6413db3c8f6b7625d1bebd53298c6679dfc8f88e1b216c631ea}
+# 用独立构建层筛选应用文件，开发文档与其他系统文件不会留在最终镜像层。
+FROM whale_node AS whale_ffmpeg
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates gcc libc6-dev make python3 python3-pil xz-utils
+WORKDIR /build
+COPY scripts/ffmpeg/ ./scripts/ffmpeg/
+COPY vendor/wechatauto/media.py ./vendor/wechatauto/media.py
+COPY tests/fixtures/ffmpeg/ ./tests/fixtures/ffmpeg/
+RUN bash scripts/ffmpeg/build_native.sh --fetch /out
+
+FROM whale_node AS whale_payload
+WORKDIR /source
+COPY . .
+RUN node scripts/package-payload.js stage docker /payload /source \
+    && node scripts/platform-version.js docker --stage /payload/package.json
+
+FROM ${SELKIES_BASE_IMAGE:-ghcr.io/selkies-project/selkies/base@sha256:2edc2717159df817fb7ed8328002e944cdcc58dfbfb6434e2e5fd34f52e45a3d}
 
 USER 0
 ARG DEBIAN_FRONTEND=noninteractive
@@ -40,19 +56,8 @@ ENV LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh LC_ALL=zh_CN.UTF-8 \
 COPY --from=whale_node /usr/local/bin/node /usr/local/bin/node
 ENV WHALE_PLATFORM=docker
 WORKDIR /opt/whale-girl
-COPY vendor ./vendor/
-COPY assets ./assets/
-COPY bridge ./bridge/
-COPY bridge_linux ./bridge_linux/
-COPY linux ./linux/
-COPY config ./config/
-COPY tools/remote-console ./tools/remote-console/
-COPY installer/linux ./installer/linux/
-COPY scripts ./scripts/
-COPY docs ./docs/
-COPY src ./src/
-COPY LICENSE package.json server.js release-manifest.json ./
-RUN node scripts/platform-version.js docker --stage package.json
+COPY --from=whale_payload /payload/ ./
+COPY --from=whale_ffmpeg /out/ffmpeg ./runtime/ffmpeg/bin/ffmpeg
 RUN python3 -B -c "from bridge_linux.version_gate import check_client_version; check_client_version()" \
     && ln -s /opt/whale-girl/linux/bin/whale-linux /usr/local/bin/whale-linux \
     && chmod 0755 /opt/whale-girl/installer/linux/docker/entrypoint.sh \

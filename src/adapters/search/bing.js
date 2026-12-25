@@ -18,8 +18,9 @@ function parseBing(html) {
 }
 
 async function search(query, opts) {
-  const html = await getText('https://cn.bing.com/search?q=' + encodeURIComponent(query) + '&setlang=zh-CN&count=10', opts);
+  const html = await getText('https://www.bing.com/search?cc=us&setlang=en&ensearch=1&q=' + encodeURIComponent(query) + '&count=10', opts);
   const items = parseBing(html);
+  if (!items.length && /<title[^>]*>搜索\s*[-–]\s*Microsoft 必应<\/title>/i.test(html)) throw searchError('search_homepage');
   if (!items.length && /captcha|verify you are human|b_captcha/i.test(html)) throw searchError('blocked');
   if (!items.length && html.trim() && !/b_no|没有找到|没有与|no results/i.test(html)) throw searchError('parse_error');
   return items;

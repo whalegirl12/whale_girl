@@ -115,11 +115,23 @@ class ContactsCache {
     if (!id || !id.length) return null;
     const exact = this.items.find((item) => item.wxid === id);
     if (exact) return exact;
+    // 三号合一：主人/白名单/旧配置里可能填的是自定义微信号（wechatId）或昵称/备注，
+    // 不是内部 wxid。稳定标识精确/忽略大小写命中；昵称、备注只有唯一联系人时才认，
+    // 重名时返回 null，调用方不能随便挑一个发。
+    const folded = id.toLowerCase();
+    const alias = this.items.find((item) => item.wechatId
+      && (item.wechatId === id || item.wechatId.toLowerCase() === folded));
+    if (alias) return alias;
     // 启动器里看到的是账号目录名（wxid_xxx_c248），联系人缓存里存的是真 wxid（wxid_xxx）。
     // 不归一化的话，白名单/主人里填目录名就永远查不到名字，日志只能显示一串 wxid。
     const want = id.replace(/_[0-9a-f]{4}$/i, '');
-    if (want === id) return null;
-    return this.items.find((item) => item.wxid === want) || null;
+    if (want !== id) {
+      const stripped = this.items.find((item) => item.wxid === want);
+      if (stripped) return stripped;
+    }
+    const named = this.items.filter((item) => [item.name, item.remark, item.label]
+      .some((name) => name && String(name).trim().toLowerCase() === folded));
+    return named.length === 1 ? named[0] : null;
   }
 
   /** 按 wxid / 名字 / 备注匹配（大小写不敏感）；空 q 返回全部 */

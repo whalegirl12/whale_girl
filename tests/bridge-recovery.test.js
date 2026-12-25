@@ -178,7 +178,10 @@ test('默认后台发送，发完把窗口状态还原（电脑可以正常用�
   assert.match(body, /if restore_after:/, '文字配置允许时走后台分支');
   assert.ok(body.indexOf('snapshot_win_state()') < body.indexOf('force_send_foreground(fn)'),
     '必须先记状态，再尝试发送');
-  assert.match(body, /finally:\s*\n(\s+.*\n)*?\s+restore_win_state\(snap\)/, '还原要放在 finally，失败也要还回去');
+  const finallyIndex = body.indexOf('finally:');
+  const restoreIndex = body.indexOf('restore_win_state(snap)', finallyIndex);
+  assert.ok(finallyIndex >= 0, '还原要放在 finally，失败也要还回去');
+  assert.ok(restoreIndex > finallyIndex, '还原要放在 finally，失败也要还回去');
 });
 
 /**

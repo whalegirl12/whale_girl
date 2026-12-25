@@ -24,7 +24,7 @@
       "body": "这条按钮会打开 GitHub 的 Releases 页面。链接只允许官方白名单域名。",
       "level": "warn",
       "action": "open_url",
-      "url": "https://github.com/Banan1cee/whale_girl/releases",
+      "url": "https://github.com/whalegirl12/whale_girl/releases",
       "published_at": "2026-11-25T11:00:00Z",
       "priority": 5
     },

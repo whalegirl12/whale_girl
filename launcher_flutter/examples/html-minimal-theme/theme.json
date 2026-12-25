@@ -1,0 +1,7 @@
+{
+  "schema": 1, "id": "html-minimal-theme", "name": "最简 HTML 主题", "author": "Whale Girl", "version": "1.0.1", "type": "full",
+  "compatibility": {"sdk": "^1.0.0", "platforms": ["windows", "linux", "macos"]},
+  "permissions": ["runtime.read", "navigation"],
+  "colors": {"accent": "#2864D7", "background": "#F7F9FC", "surface": "#FFFFFF", "text": "#17202B", "muted": "#637083", "border": "#D6DDE7", "field": "#FFFFFF"},
+  "ui": {"layout": "full", "engine": "html", "entry": "ui/index.html", "script": "ui/app.js", "fallback": "native", "assets": ["ui/style.css"]}
+}

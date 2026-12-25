@@ -1,6 +1,6 @@
 'use strict';
 
-const { json, readBody } = require('../util');
+const { json, readBody, BODY_LIMITS } = require('../util');
 const { hostCall } = require('../../services/features/hostCall');
 
 /**
@@ -13,7 +13,7 @@ module.exports = function register(router) {
   const write = (runtime, body) => hostCall(runtime, 'settings.write@1', body);
 
   router.post('/api/settings/test-service', async (runtime, req, res) => {
-    const body = await readBody(req, 4 * 1024 * 1024);
+    const body = await readBody(req, BODY_LIMITS.settingsProbe);
     try {
       return json(res, 200, await require('../../services/apiProbe').probe(runtime.config, body));
     } catch (err) {

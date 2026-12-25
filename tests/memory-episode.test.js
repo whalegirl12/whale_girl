@@ -374,3 +374,72 @@ test('启动恢复：关闭 30 分钟以上，重启后补写上一条 episode �
   store2.close();
   cleanup(dir);
 });
+
+
+test('D2-R34 recovery is shared, registered immediately, and shutdown waits for every idle task', async t => {
+  const { store, dir } = tempStore();
+  t.after(() => cleanup(dir));
+  store.ensureSession('one');
+  store.ensureSession('two');
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  let started = 0, closed = false;
+  t.mock.method(episode, 'closeIdleEpisodes', () => ++started === 1 ? Promise.reject(new Error('idle failed')) : gate);
+  const originalClose = store.chatStore.close.bind(store.chatStore);
+  t.mock.method(store.chatStore, 'close', () => { closed = true; return originalClose(); });
+  const recovery = store.startupRecovery();
+  assert.strictEqual(recovery, store.startupRecovery());
+  assert.ok(store._background.has(recovery));
+  const closing = store.shutdown();
+  const rejected = assert.rejects(closing, AggregateError);
+  assert.strictEqual(closing, store.close());
+  assert.throws(() => store.appendMessage('new', { text: 'blocked' }), { code: 'STORE_CLOSED' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(started, 2);
+  assert.equal(closed, false, 'one rejected recovery task must not release the other writer');
+  release({ closed: false });
+  await rejected;
+  assert.equal(closed, true);
+  assert.ok(store._taskErrors.length);
+});
+
+test('D2-R34 drain includes derived tasks and retains errors after task removal', async t => {
+  const { store, dir } = tempStore();
+  t.after(() => cleanup(dir));
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  store._track(Promise.resolve().then(() => { store._track(gate); throw new Error('tracked failure'); }));
+  let settled = false;
+  const draining = store.drain().finally(() => { settled = true; });
+  const rejected = assert.rejects(draining, AggregateError);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(settled, false);
+  release();
+  await rejected;
+  assert.equal(store._background.size, 0);
+  await assert.rejects(store.shutdown(), AggregateError);
+  assert.strictEqual(store.shutdown(), store.close());
+});
+
+test('D2-R34 ChatStore normal flush remains compatible; close aggregates fsync errors and closes all fds', async t => {
+  const { store, dir } = tempStore();
+  t.after(() => cleanup(dir));
+  for (const key of ['one', 'two']) store.appendMessage(key, { role: 'assistant', text: 'fixture' });
+  const chats = [...store.chatStore.chats.values()];
+  const descriptors = new Set(chats.map(chat => chat.fd));
+  const fsync = fs.fsyncSync;
+  let failed = 0;
+  t.mock.method(fs, 'fsyncSync', fd => {
+    if (descriptors.has(fd)) { failed++; throw Object.assign(new Error('fixture fsync'), { code: 'EIO' }); }
+    return fsync(fd);
+  });
+  assert.doesNotThrow(() => store.flush());
+  failed = 0;
+  await assert.rejects(store.shutdown(), err => {
+    const flatten = error => error.errors ? error.errors.flatMap(flatten) : [error];
+    assert.equal(flatten(err).filter(error => error.code === 'EIO').length, 2);
+    return true;
+  });
+  assert.equal(failed, 2);
+  assert.ok(chats.every(chat => chat.fd === null));
+});
