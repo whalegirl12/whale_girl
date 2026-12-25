@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "manifest_version": 3,
-  "updated_at": "2026-11-27T17:07:55.963Z",
+  "manifest_version": 4,
+  "updated_at": "2026-12-25T11:52:28.458Z",
   "kill": false,
   "config": {
     "popups_enabled": true,
@@ -27,6 +27,17 @@
       "action": "none",
       "priority": 20,
       "published_at": "2026-11-27T17:07:55.962Z",
+      "min_version": "4.2.0"
+    },
+    {
+      "id": "2026-12-main-repository-restored",
+      "title": "鲸鲸主仓库已恢复，感谢大家一路支持",
+      "body": "大家好，我是鲸鲸的开发者 Banan1cee。鲸鲸原来的 GitHub 主仓库已经恢复访问了。以后，新版本下载、问题反馈和代码贡献都会回到这里。\n\n仓库打不开的那段时间，谢谢大家一路跟到临时仓库，帮忙测试、发日志、给新人答疑，也谢谢继续提交修复和建议的朋友。正是这些具体的帮忙，让鲸鲸在搬家的这段时间还能继续更新。\n\n现在终于能在原来的仓库和大家见面了。接下来的更新，我们老地方见！ 🐋\n\n打开鲸鲸 GitHub 主仓库\nhttps://github.com/Banan1cee/whale_girl",
+      "level": "info",
+      "action": "open_url",
+      "priority": 10,
+      "published_at": "2026-12-25T11:52:28.457Z",
+      "url": "https://github.com/Banan1cee/whale_girl",
       "min_version": "4.2.0"
     }
   ]
