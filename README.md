@@ -1,14 +1,32 @@
 # 鲸鲸 Whale Girl
 
-[![GitHub release](https://img.shields.io/github/v/release/whalegirl12/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/latest)
+> **鲸鲸主仓库已解封，后续更新统一回到 [Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl)。**
+>
+> [下载最新稳定版](https://github.com/Banan1cee/whale_girl/releases/latest) · [反馈问题](https://github.com/Banan1cee/whale_girl/issues) · [提交代码](https://github.com/Banan1cee/whale_girl/pulls)
+>
+> 本仓库保留[历史安装包](https://github.com/whalegirl12/whale_girl/releases)、代码和讨论，今后请在主仓库提交新问题和 PR。4.6.3 用户无需重复安装。若应用内查不到后续更新，请先备份数据，再退出鲸鲸，用主仓库的完整安装包覆盖原目录。
+
+### 想跟大家说几句心里话
+
+仓库打不开的那段时间，我心里其实挺没底的。换了地址，我不知道还有多少人能找到鲸鲸，也不知道大家还愿不愿意陪我继续折腾这条鱼。
+
+这段时间，我最想谢谢的，是那些遇到问题之后还愿意回来告诉我一声的朋友。有时候我以为修好了，你们装上补丁，试了几轮，又带着截图和日志回来，告诉我第一条能发了，过一会儿还是会卡。还有人在群里帮新人找安装包、一步步教他们配置，也有人跟到临时仓库，继续写代码、提 PR。
+
+大家明明只是想养条鱼，最后却陪我一起修了这么久的鱼。谢谢你们这段时间的不离不弃。
+
+今天终于把鲸鲸接回来了。能重新打开这个仓库，我很开心。更开心的是，回来还能见到你们。
+
+—— Banan1cee
+
+[![GitHub release](https://img.shields.io/github/v/release/Banan1cee/whale_girl)](https://github.com/Banan1cee/whale_girl/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-339933)](https://nodejs.org/)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
 [![Wechatauto](https://img.shields.io/badge/wechatauto-1.3.0.10-4B8BBE)](https://pypi.org/project/wechatauto-replica/)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
 
-![GitHub Stars](https://img.shields.io/github/stars/whalegirl12/whale_girl?style=flat-square&label=Stars)<br>
-![GitHub Commits](https://img.shields.io/github/commit-activity/total/whalegirl12/whale_girl?style=flat-square&label=Commits)
+![GitHub Stars](https://img.shields.io/github/stars/Banan1cee/whale_girl?style=flat-square&label=Stars)<br>
+![GitHub Commits](https://img.shields.io/github/commit-activity/total/Banan1cee/whale_girl?style=flat-square&label=Commits)
 
 [English](docs/README.en.md)
 
@@ -18,7 +36,7 @@ Linux 代码基线提供统一 Runtime Supervisor、CLI、Flutter/Web 控制入�
 systemd 和 headless/browser Docker。正式 Linux 支持仍以 Ubuntu 24.04 实机认证
 记录为准，详见 [Linux 部署与验收](docs/linux-deployment.md)。
 
-> 想直接使用，请到 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases/latest) 下载 `whale-girl-<版本>-setup.exe`。安装包已包含运行所需的 Node.js、Python 3.12 和 Flutter 运行库。
+> 想直接使用，请到 [GitHub Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载 `whale-girl-<版本>-setup.exe`。安装包已包含运行所需的 Node.js、Python 3.12 和 Flutter 运行库。
 
 ## Docker 快速启动（试用）
 
@@ -50,7 +68,7 @@ systemd 和 headless/browser Docker。正式 Linux 支持仍以 Ubuntu 24.04 实
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/whalegirl12/whale_girl/releases/latest) 下载并运行 Windows 安装包。
+1. 从 [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) 下载并运行 Windows 安装包。
 2. 打开桌面上的「鲸鲸」快捷方式。
 3. 在「设置」中选择模型服务商并填写所需的 API Key。Ollama 等本地接口不要求鉴权时可留空。
 4. 打开「微信桥接」，选择账号后点击「启动」。
@@ -190,7 +208,7 @@ npm run ci
 
 ## 下载与签名
 
-只从 [GitHub Releases](https://github.com/whalegirl12/whale_girl/releases) 下载安装包。请核对 Release 中的版本、附件和 `SHA256SUMS.txt`，校验命令见 [DOWNLOAD.md](docs/DOWNLOAD.md)。
+只从 [GitHub Releases](https://github.com/Banan1cee/whale_girl/releases) 下载安装包。请核对 Release 中的版本、附件和 `SHA256SUMS.txt`，校验命令见 [DOWNLOAD.md](docs/DOWNLOAD.md)。
 
 当前公开发行包尚未完成生产签名，Windows 可能显示「未知发布者」。签名规则见 [CODE_SIGNING_POLICY.md](docs/CODE_SIGNING_POLICY.md)。
 
