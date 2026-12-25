@@ -1,0 +1,12 @@
+{
+  "format": "whale-plugin/1",
+  "kind": "theme",
+  "id": "html-light-example",
+  "name": "极简白",
+  "author": "Whale Girl",
+  "version": "1.0.1",
+  "minAppVersion": "4.9.0",
+  "description": "HTML 工作台，提供连接状态、人设选择、主题管理和主题业务操作。",
+  "entry": "theme.json",
+  "runtime": "theme-runtime"
+}

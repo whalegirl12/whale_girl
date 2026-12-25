@@ -9,7 +9,7 @@ const ROOT = path.resolve(__dirname, '..');
 const read = relative => fs.readFileSync(path.join(ROOT, relative), 'utf8');
 test('Linux archives include their installers and CLI resolves symlinks', () => {
   for (const flavor of ['server', 'desktop']) {
-    assert.match(read(`installer/linux/build-${flavor}-package.sh`), /cp -a "\$ROOT\/installer\/linux" "\$STAGE\/\$NAME\/installer\/"/);
+    assert.ok(read(`installer/linux/build-${flavor}-package.sh`).includes(`package-payload.js" stage linux-${flavor}`));
   }
   assert.match(read('linux/bin/whale-linux'), /readlink -f/);
   const wrapper = read('linux/bin/whale-linux-service.in');
@@ -24,6 +24,7 @@ test('systemd service is single-process, private, and restart bounded', () => {
   assert.match(unit, /ExecStart=.*bridge_linux\.supervisor/);
   assert.match(unit, /NoNewPrivileges=yes/);
   assert.match(unit, /PrivateTmp=yes/);
+  assert.match(read('linux/systemd/whale-girl-user.service.in'), /PrivateTmp=no/);
   assert.match(unit, /StartLimitBurst=3/);
   assert.match(unit, /UMask=0077/);
 });

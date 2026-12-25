@@ -300,7 +300,7 @@ test('admin preflight fallback uses the takeover builtin override instead of sel
   const spawn = t.mock.method(server.runtime.plugins, 'spawn', () => { throw new Error('takeover must not run'); });
   const message = {
     platform: 'wechat', chatId: 'admin-fallback', chatType: 'private',
-    senderId: 'wxid_fixture_owner', senderName: '测试主人', text: '测试口令', msgId: 'admin-fallback-1',
+    senderId: 'wxid_fixture_owner', senderName: '测试主人', text: '测试口令', contentSource: 'text', msgId: 'admin-fallback-1',
   };
   // 有界等待：修复前这里会二次排同一个会话队列（自等）而永远不返回。
   const result = await Promise.race([

@@ -32,7 +32,9 @@ function emojiChanceFor(config) {
   const level = String((config && config.persona && config.persona.emojiLevel) || '正常').trim();
   if (level === '关') return 0;
   const explicit = Number(config && config.chat && config.chat.emojiChance);
-  if (Number.isFinite(explicit) && explicit > 0) return Math.min(1, explicit);
+  // 启动器的滑块会把“关”保存成 0。0 是明确的关闭值，不能再被当成
+  // “没有设置”而回退到人设档位，否则面板显示 0，实际仍会随机发出表情。
+  if (Number.isFinite(explicit) && explicit >= 0) return Math.min(1, explicit);
   return EMOJI_LEVEL_CHANCE[level] === undefined ? EMOJI_LEVEL_CHANCE['正常'] : EMOJI_LEVEL_CHANCE[level];
 }
 

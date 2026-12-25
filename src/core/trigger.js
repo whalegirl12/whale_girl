@@ -27,6 +27,7 @@ function computeTrigger(bot, { msg, atMe, clean, isGroup, state, nowMs, isMaster
   if (!isGroup) return { wake: true, reason: 'private' };
   // 静音优先：静音期间的消息不能清静默、不能开接话窗口，也不能产生任何状态副作用。
   if (muted) return { wake: false, reason: 'muted' };
+  if (msg.spokenText !== undefined) clean = { ...clean, text: msg.spokenText };
   const names = herNames(bot, msg);
   const addressed = isAddressed(atMe, msg);
   const guardOn = features.isOn(bot.config, 'groupAddressGuard');
@@ -62,7 +63,8 @@ function computeTrigger(bot, { msg, atMe, clean, isGroup, state, nowMs, isMaster
   }
   if (isMaster && toBool(bot.config.group.masterAlwaysReply, true)) return { wake: true, reason: 'master' };
   const txt = String(clean.text || '');
-  const talking = talkingToOthers({ msg, text: txt, guardOn, names });
+  const talking = guardOn && (msg.groupTarget === 'side_chat'
+    || (msg.groupTarget !== 'group' && talkingToOthers({ msg, text: txt, guardOn, names })));
   if (Number(state.engagedUntil) > nowMs) {
     const sameSender = sessionState.engagedWith(state, msg.senderId, nowMs);
     const question = /[?？]|吗|呢|怎么|为什么|啥|多少|几点|谁|哪|是不是|能不能|要不要/.test(txt);
@@ -107,6 +109,7 @@ function computeTrigger(bot, { msg, atMe, clean, isGroup, state, nowMs, isMaster
   //   1. 「允许她自己插话」开着 → 按概率抽一句；
   //   2. 「必须 @ 她才回」关掉 → 也是按概率抽，不是每条都回。
   // 以前 case 2 直接 return wake:true，等于让概率设置完全失效（用户以为没保存）。
+  if (talking && !isMaster) return { wake: false, reason: 'addressed_to_other' };
   const interjectChance = clampInt(Number(g.freeChatChance) * 1000, 0, 1000, 60) / 1000;
   const interject = !tooSoon && interjectChance > 0 && bot.rng() < interjectChance;
   // 开关一律走 toBool：老配置里可能是字符串 "false"（configSchema 明确允许），

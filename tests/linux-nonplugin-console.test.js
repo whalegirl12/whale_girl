@@ -56,7 +56,7 @@ function fixtureWhale(calls) {
       return send({ ok: true, snapshot: { items: [] } });
     }
     if (req.method === 'GET' && req.url === '/api/status') {
-      return send({ ok: true, gateways: [{ platform: 'wechat', bridge: { account: 'fixture-account' } }] });
+      return send({ ok: true, gateways: [{ platform: 'wechat', bridge: { account: 'fixture-account', online: true, accountOk: true, uia: true } }] });
     }
     if (req.method === 'POST' && req.url === '/api/moments/read') {
       return send({ ok: true, id: '00000000-0000-4000-8000-000000000001' });
@@ -192,4 +192,47 @@ test('Windows sticker, Moments and voice paths retain their existing launcher be
   const voice = await post(port, token, '/console/page', { page: 'voice' });
   assert.equal(voice.result.voice.available, true);
   assert.equal(controls.at(-1).action, 'voice-read');
+});
+
+test('Linux text publisher, diary and reminder commands reach the paired kernel', async t => {
+  const calls = [];
+  const whale = fixtureWhale(calls);
+  const whalePort = await listen(whale);
+  t.after(() => close(whale));
+  const token = 'a'.repeat(48);
+  const server = createConsole({ token, whalePort, linuxRuntime: true, linuxText: true });
+  const port = await listen(server);
+  t.after(() => close(server));
+  const { result } = await post(port, token, '/console/page', { page: 'moments' });
+  assert.equal(result.moments.online, true);
+  assert.equal(result.moments.nativeFeed, true);
+  assert.equal(result.moments.readAvailable, true);
+  for (const [action, body, path] of [
+    ['moments-publish-toggle', { enabled: true }, '/api/moments/publish-settings'],
+    ['moments-publish-now', { confirm: true, withImage: false }, '/api/moments/publish-test'],
+    ['generate-diary', {}, '/api/diary/generate'],
+    ['cancel-reminder', {}, '/api/reminders/cancel'],
+  ]) {
+    const reply = await post(port, token, '/console/page-command', { action, body, value: 'fixture' });
+    assert.equal(reply.response.status, 200, action);
+    assert.equal(calls.at(-1).url, path);
+  }
+  const image = await post(port, token, '/console/page-command',
+    { action: 'moments-publish-now', body: { confirm: true, withImage: true } });
+  assert.equal(image.response.status, 200);
+});
+
+test('publish-only polling leaves other Moments tasks untouched and requires matching account', () => {
+  const { create } = require('../src/services/features/moments');
+  const calls = [];
+  const api = create({
+    gateways: new Map([['wechat', { bridgeStatus: () => ({ online: true }),
+      bridge: { accountOk: true, account: 'one' } }]]),
+    moments: { claim: () => { throw new Error('unexpected read claim'); } },
+    momentsPublisher: { claim: account => { calls.push(account); return { action: 'publish' }; } },
+  });
+  const claim = account => api['moments.claim@1']({ account, publishOnly: true }).job;
+  assert.equal(claim('two'), null);
+  assert.equal(claim('one').action, 'publish');
+  assert.deepEqual(calls, ['one']);
 });

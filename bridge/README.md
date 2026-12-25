@@ -3,7 +3,7 @@
 当前状态：桥接已从单个 `engine.py` 拆成 **组合根 + 领域 mixin**。
 
 - `engine.py` 只保留模块级配置、兼容函数（`read_config` / `reload_config` /
-  `list_accounts_cli` / `write_accounts_cache` / `_bg_cli`）和 `main()` 转发，约 470 行。
+  `list_accounts_cli` / `write_accounts_cache` / `_bg_cli`）和 `main()` 转发，约 450 行。
 - `app.py` 是真正的启动入口：`BridgeRuntime.start()` 负责单实例锁、导入微信库、
   创建 DB/GUI、启动收发与心跳线程，然后进入主循环。
 - `*_mixin.py` 按领域放运行时方法；共享状态统一挂在 `BridgeRuntime` 实例上
@@ -21,6 +21,14 @@ bridge/
 ├─ sticker_mixin.py      # 表情包 gate / claim / send_sticker / 测试轮询
 ├─ voice_mixin.py        # 语音回复发送与测试轮询
 ├─ loop_mixin.py         # 心跳、listener 守护、UIA 自愈、care/电量/提醒
+├─ inbox.py              # 按账号的持久收件箱；processing 可恢复，sending/uncertain 不重放
+├─ reminder_watch.py     # 桥接侧提醒准点调度（持久状态归内核提醒服务）
+├─ pat.py / pat_worker.py # 拍一拍提示解析与一次性回拍进程
+├─ moments*.py           # 朋友圈缓存读取、发表与点赞/评论/回复任务
+├─ runtime_config.py     # 启动、重载和监听共用的桥接配置归一化
+├─ listener_db.py        # 监听型数据库快照/轮询缓存
+├─ group_idle.py         # 群聊沉默开场触发器（持久决策在 Node 侧）
+├─ desktop_pipe*.py      # Windows 桌面内核命名管道传输（HTTP/1.1）
 ├─ bg_sender.py          # 零焦点发送通道（见 docs/微信消息后台发送.md）
 ├─ msg_pipeline.py       # 消息调度：同一会话串行、跨会话并发
 ├─ sticker_transport.py  # 表情包一次性发送（fail-closed，mock 可测）
@@ -35,7 +43,7 @@ bridge/
 └─ engine.py             # 模块级配置 + 兼容函数 + main() 转发
 ```
 
-## `msg_pipeline.py`（已完成）
+## 消息调度：`msg_pipeline.py`
 
 收 / 判 / 发三段里的「判」：
 
@@ -50,14 +58,14 @@ send_text()                        发（send_lock 串行，UIA 只能一个线�
 ```
 
 - `wechat.pipelineWorkers`（默认 4）：同时处理几个会话
-- `wechat.pipelineQueueLimit`（默认 4）：单个会话最多积压几条，超出丢最早的
+- `wechat.pipelineQueueLimit`（默认 8）：单个会话最多积压几条，超出丢最早的
 - `WHALE_PIPELINE_WORKERS=1`：立刻退回旧的全串行行为（排查用）
-- 自检：`python scripts/bridge-pipeline-selftest.py`（10 项，不需要微信）
+- 自检：`python scripts/bridge-pipeline-selftest.py`（不需要微信）
 
-以前是 `ThreadPoolExecutor(max_workers=1)`：一张长截图的 OCR 要几分钟，
-后面所有消息全堵着。现在不同会话并行，同一个会话仍然严格保序。
+不同会话并行，同一会话严格保序；一张长截图的 OCR 不会挡住其他会话。配置范围由
+`configSchema.js` 与 `runtime_config.py` 约束（并发 1–16，单会话积压 1–32）。
 
-## `bg_sender.py`（已完成）
+## 零焦点发送：`bg_sender.py`
 
 按 `docs/微信消息后台发送.md` 实现的**零焦点**发送通道：`PostMessage` 伪焦点 +
 GBK 字节 `WM_CHAR` + `PostMessage` 点发送按钮，全程不碰前台。
@@ -68,6 +76,17 @@ GBK 字节 `WM_CHAR` + `PostMessage` 点发送按钮，全程不碰前台。
 - 不依赖 `wechatauto` 的 GUI 驱动，所以 UIA 引擎假死时它照样能用
 - 纯逻辑自检：`python scripts/bg-selftest.py`（不需要微信在线）
 - 实机自检：`python -m bridge --bg-probe`（会打印前后前台窗口号）
+
+## 持久交接与朋友圈模块
+
+- `inbox.py` 按账号保存待处理消息；进程重启后 `processing` 回到 `pending`，而 `sending`
+  标为 `uncertain` 且清空正文，**不自动重放**结果未知的外部动作。
+- `reminder_watch.py`、`pat_worker.py`、`moments_worker.py` 只在桥接进程内做调度或启动一次性
+  子进程，提醒/互动/回拍等业务状态以内核的服务与回执为准。
+- `moments*.py` 提供朋友圈缓存读取、人工发表与互动编排；相关能力仍受桌面端总开关与内核
+  授权约束，真实账号的发表、点赞、评论结果以微信客户端与数据库回读为准。
+- `bridge_linux/` 是独立实现，不复用本目录的 Windows UIA/数据库代码；Linux 入站字段与
+  认证边界见 [`bridge_linux/README.md`](../bridge_linux/README.md)。
 
 ## Windows 启动和排障
 

@@ -65,9 +65,10 @@ test('实际字节和摘要写入清单，只报告大小不设体积门槛', t 
   assert.ok(fs.readFileSync(path.join(dir,'SHA256SUMS.txt'),'utf8').includes(docker.slim.sha256));
 });
 
-test('安装包报告和 Windows CI 不按体积拦截或告警', () => {
+test('跨平台报告只记录体积，Windows 完整包单独执行 90 MiB 上限', () => {
   const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/installer.yml'), 'utf8');
   const reporter = fs.readFileSync(path.join(__dirname, '../scripts/package-report.js'), 'utf8');
+  assert.match(workflow, /if \(\$setup\.Length -gt 90MB\) \{ throw/);
   assert.doesNotMatch(workflow, /Length\s+-lt\s+100MB|产物可疑|精简包未减小/);
   assert.doesNotMatch(reporter, /135\s*\*\s*1048576|完整包超出 135 MiB/);
 });

@@ -225,7 +225,7 @@ function guidePage() {
     <section class="page-section" aria-labelledby="plugins">
       <h2 id="plugins">安装插件</h2>
       <p>在<a href="../plugins/">插件市场</a>查看插件用途、权限和最低客户端版本。然后在鲸鲸启动器的「插件市场」安装，也可以下载 ZIP 后选择「从本地安装」。根据插件卡片提示启用并配置。</p>
-      <p>完整系统权限的 JavaScript 插件需要单独授权。授权前核对作者和用途。</p>
+      <p>4 级 Node 插件以当前系统用户权限运行，不是沙箱，启用前必须单独确认「授予完整系统权限」。授权前核对作者和用途。</p>
     </section>
 
     <section class="page-section" aria-labelledby="data">
@@ -417,7 +417,7 @@ function pluginsPage(plugins, data) {
     + (plugins.length ? pluginCards(plugins) : '<p class="empty-state">暂时没有已收录插件，欢迎提交你的作品。</p>')
     + '<p class="empty-state" id="filter-empty" hidden>没有找到符合条件的插件，试试其他关键词或类型。</p></section></div>'
     + `<section class="page-section split-panel"><div><p class="eyebrow">HOW IT WORKS</p><h2>先看清，再安装。</h2><ol class="steps"><li>打开插件详情，核对功能、权限和所需客户端版本。</li><li>在鲸鲸桌面启动器的「插件市场」安装；也可下载 ZIP，选择「从本地安装」。</li><li>在插件卡片中启用，并在「设置」内配置和使用。安装不等于授权。</li></ol></div><div class="info-panel"><h3>你的创意，也可以在这里。</h3><p>人设 ZIP 可以直接分享，无需 GitHub 账号。公开投稿通过市场仓库提交；没有账号也可请协作者代交。</p>${link(`${MARKET}/blob/main/README.md`, '阅读投稿指南')}${link(`${MARKET}/pulls`, '前往市场仓库')}</div></section>`
-    + `<section class="page-section prose"><h2>收录不是安全保证。</h2><p>校验、模拟测试和 GitHub 签署不代表无毒保证，也不是现实实名认证。安装前请核对来源、权限与版本，备份数据并谨慎启用。</p><p>新安全门禁须先合并市场检测流程并设为必需检查后才生效，具体版本以 Actions 报告为准。客户端尚未自动验证 GitHub 签署证明或远程撤回名单。</p><p>API 3 Wasm 消息插件适用于 4.1.0 起的兼容客户端，不提供 Node.js、文件、网络或定时能力。JavaScript API 4 从 4.1.2 起支持，发布前仅供开发测试，以 GitHub Releases 为准；它不是沙箱，具有完整系统权限，实验总开关默认关闭，必须逐个确认后启用。更新后需要重新授权。</p><div class="inline-links">${link(`${MARKET}/tree/${data.sourceCommit}`, '查看本次目录快照')}${link(`${MARKET}/actions`, '检测记录')}${link(`${APP}/blob/main/docs/插件免责声明.md`, '第三方插件风险说明')}${link(`${APP}/blob/main/docs/插件协议.md`, '插件协议（whale-plugin/1）')}</div><p>目录同步时间：${date(data.fetchedAt)}</p></section>`;
+    + `<section class="page-section prose"><h2>收录不是安全保证。</h2><p>市场会尽量记录来源并检查安装包，但校验、模拟测试和数字签名都不代表无毒保证，也不是现实实名认证。安装前请核对作者、源码、权限、版本和对应版本的检测报告，备份数据并谨慎启用。</p><p>启动器会核对市场目录、下载地址、安装包摘要和包内清单，官方徽标另按随启动器发布的审核摘要匹配。数字签名功能用于继续加强来源与完整性验证，是否对某个版本启用，以启动器实际提示为准。签名、摘要和自动检查只能说明文件是否一致、流程是否跑过，不能证明插件行为无害或作者身份真实。</p><p>功能插件分为 1–4 级，清单格式为 <code>whale-plugin/1</code>。1–3 级在独立子进程中运行受限 Wasm，只能通过 <code>whale_plugin</code>（兼容别名 <code>whale</code>）的字节接口读写 JSON，没有文件、网络、进程或宿主调用权限；2 级可用于只读 Agent 工具，3 级声明聊天类扩展点或申请读取聊天内容时需单独确认聊天数据访问。4 级 Node 插件以当前系统用户权限运行，可读写文件、访问网络或启动进程，不是沙箱；清单中的宿主调用与数据访问只约束经宿主 SDK 发起的调用及宿主提供的数据。启用前需开启「插件、人设与主题」总开关（默认关闭），并按等级逐项确认权限，4 级必须确认「授予完整系统权限」；停用即撤销授权，更新后需重新启用并重新确认权限；已经产生的外部操作不会因此撤回。未写最高版本的插件在同一契约代次内跟随最新客户端；超出清单版本或代次范围后不会被加载或运行。</p><div class="inline-links">${link(`${MARKET}/tree/${data.sourceCommit}`, '查看本次目录快照')}${link(`${MARKET}/actions`, '检测记录')}${link(`${APP}/blob/main/docs/插件免责声明.md`, '第三方插件风险说明')}${link(`${APP}/blob/main/docs/插件作者入门.md`, '插件作者入门与 whale-plugin/1 协议速查')}${link(`${APP}/blob/main/docs/插件市场规范.md`, '插件市场规范')}</div><p>目录同步时间：${date(data.fetchedAt)}</p></section>`;
 }
 
 function pluginDetail(item, data) {
@@ -438,10 +438,10 @@ function pluginDetail(item, data) {
         <li>核对客户端构建支持此插件所需的 API 与权限；最低声明版本是 ${e(item.MinAppVersion)}${item.MaxAppVersion ? `，最高声明版本是 ${e(item.MaxAppVersion)}` : ''}。</li>
         <li>下载 ZIP，在鲸鲸「插件市场 → 从本地安装」选择文件，不需要解压。</li>
         <li>${activation}</li></ol>${link(item.Download, '下载插件 ZIP', 'button')}
-        <p class="notice">网页仅提供浏览和下载，不会连接你的本机程序。消息插件须核对具体客户端构建；开发版能力不等于旧客户端已支持。</p>
+        <p class="notice">网页仅提供浏览和下载，不会连接你的本机程序。功能插件须核对具体客户端构建；开发版能力不等于旧客户端已支持。</p>
       </section>
       <section class="page-section"><h2>权限与数据</h2>
-        ${kind === 'plugin' ? `<p>${e(item.Level ?? '-')} 级插件：${{ 1: '手动整数工具', 2: '手动文本工具', 3: '回复草稿增强', 4: 'Node.js 完整系统权限' }[item.Level] || '按清单声明'}</p>` : ''}
+        ${kind === 'plugin' ? `<p>${e(item.Level ?? '-')} 级插件：${{ 1: '受限 Wasm 整数工具', 2: '受限 Wasm 文本工具（可用于只读 Agent 工具）', 3: '受限 Wasm 回复草稿（可申请聊天数据访问）', 4: 'Node.js 完整系统权限（不是沙箱）' }[item.Level] || '按清单声明'}</p>` : ''}
         ${item.DataAccess?.length ? `<h3>数据访问</h3><ul>${item.DataAccess.map(name => `<li><code>${e(name)}</code></li>`).join('')}</ul>` : ''}
         ${item.Calls?.length ? `<h3>宿主调用</h3><ul>${item.Calls.map(name => `<li><code>${e(name)}</code></li>`).join('')}</ul>` : ''}
       </section>

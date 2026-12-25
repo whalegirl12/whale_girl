@@ -2,14 +2,12 @@
 from __future__ import annotations
 
 import asyncio
-import copy
-import io
 import json
+import io
 import math
 import os
 import re
 import time
-import threading
 import uuid
 import wave
 from pathlib import Path
@@ -26,6 +24,8 @@ COSY_MODEL = "FunAudioLLM/CosyVoice2-0.5B"
 MOSS_MODEL = "fnlp/MOSS-TTSD-v0.5"
 DEEPSEEK_MODEL = "deepseek-tts"
 DEEPSEEK_DEFAULT_VOICE = "stella"
+VOLCENGINE_BASE = "https://openspeech.bytedance.com/api/v3/tts/unidirectional"
+VOLCENGINE_STANDARD_VOICE = "zh_female_vv_uranus_bigtts"
 
 PROVIDERS = {
     "breezeblue": {
@@ -56,6 +56,13 @@ PROVIDERS = {
         "model": DEEPSEEK_MODEL,
         "voice": DEEPSEEK_DEFAULT_VOICE,
     },
+    "volcengine": {
+        "name": "火山引擎·豆包语音",
+        "base": VOLCENGINE_BASE,
+        "key_url": "https://console.volcengine.com/speech/app",
+        "model": "standard",
+        "voice": VOLCENGINE_STANDARD_VOICE,
+    },
 }
 
 DEFAULT_SETTINGS = {
@@ -67,6 +74,9 @@ DEFAULT_SETTINGS = {
     "Address": BREEZE_BASE,
     "Model": BREEZE_DEFAULT_MODEL,
     "Voice": BREEZE_DEFAULT_VOICE,
+    "StandardVoice": VOLCENGINE_STANDARD_VOICE,
+    "CloneVoice": "",
+    "Speed": 1.0,
     "Profiles": {},
     "Device": "",
     "Instructions": "",
@@ -88,7 +98,7 @@ def key_file(root: str | os.PathLike[str], provider_id: str) -> Path:
     return Path(root) / "data" / name
 
 
-def provider_rows(root: str, *, catalogs: bool = False) -> list[dict[str, Any]]:
+def provider_rows(root: str) -> list[dict[str, Any]]:
     rows = []
     for provider_id, item in PROVIDERS.items():
         rows.append(
@@ -98,10 +108,8 @@ def provider_rows(root: str, *, catalogs: bool = False) -> list[dict[str, Any]]:
                 "KeyUrl": item["key_url"],
                 "defaults": {"Model": item["model"], "Voice": item["voice"], "Instructions": ""},
                 "hasKey": bool(load_key(key_file(root, provider_id))),
-                **({
-                    "models": provider_choices(provider_id, [], "", False),
-                    "voices": provider_choices(provider_id, [], "", True),
-                } if catalogs else {}),
+                "models": provider_choices(provider_id, [], item["model"], False),
+                "voices": provider_choices(provider_id, [], item["voice"], True, item["model"]),
             }
         )
     return rows
@@ -137,6 +145,28 @@ def save_key(path: str | os.PathLike[str], value: str) -> None:
     os.replace(temporary, file)
 
 
+def resolve_device(saved: str, devices: list[dict[str, str]]) -> str:
+    """Resolve only exact endpoints or a unique legacy WPF device fragment."""
+    saved = str(saved or "").strip().casefold()
+    if saved:
+        matches = [row for row in devices if str(row.get("id", "")).casefold() == saved]
+        if not matches and re.fullmatch(r"\{0\.0\.0\.[0-9a-f]{8}\}\.\{[0-9a-f-]{36}\}", saved):
+            matches = [row for row in devices
+                       if str(row.get("id", "")).casefold().split("#")[-2:-1] == [saved]]
+    else:
+        matches = [row for row in devices if re.fullmatch(
+            r"CABLE Input(?:\s*\(VB-Audio Virtual Cable\))?",
+            str(row.get("name", "")).strip(), re.I)]
+    return str(matches[0]["id"]) if len(matches) == 1 else ""
+
+
+def require_device(saved: str) -> str:
+    resolved = resolve_device(saved, list_audio_devices())
+    if not resolved:
+        raise ValueError("所选声卡不可用，请刷新声卡并选择 CABLE Input")
+    return resolved
+
+
 def normalize_settings(raw: Any) -> dict[str, Any]:
     source = raw if isinstance(raw, dict) else {}
     value = dict(DEFAULT_SETTINGS)
@@ -155,20 +185,31 @@ def normalize_settings(raw: Any) -> dict[str, Any]:
     except (TypeError, ValueError):
         value["SynthTimeoutSec"] = 85
     profiles = value.get("Profiles")
-    value["Profiles"] = copy.deepcopy(profiles) if isinstance(profiles, dict) else {}
-    for key in ("Provider", "Address", "Model", "Voice", "Device", "Instructions", "RecordingHotkey"):
+    value["Profiles"] = profiles if isinstance(profiles, dict) else {}
+    for key in ("Provider", "Address", "Model", "Voice", "Device", "Instructions", "RecordingHotkey", "StandardVoice", "CloneVoice"):
         value[key] = str(value.get(key) or "")
+    try:
+        value["Speed"] = float(value.get("Speed", 1.0))
+    except (TypeError, ValueError):
+        value["Speed"] = 1.0
     provider_id = value["Provider"] or "breezeblue"
     provider(provider_id)
     value["Provider"] = provider_id
-    if not source.get("Address"):
+    if provider_id == "volcengine":
+        if value["Model"] not in ("standard", "clone"):
+            value["Model"] = "standard"
+        # 老版界面只保存 Voice。把它迁到对应模式字段，避免升级后自定义音色丢失。
+        if value["Model"] == "clone" and "CloneVoice" not in source:
+            value["CloneVoice"] = value["Voice"]
+        if value["Model"] == "standard" and "StandardVoice" not in source and value["Voice"]:
+            value["StandardVoice"] = value["Voice"]
+        value["Voice"] = value["CloneVoice"] if value["Model"] == "clone" else value["StandardVoice"]
+    if not value["Address"]:
         value["Address"] = PROVIDERS[provider_id]["base"]
-    if not source.get("Model"):
+    if not value["Model"]:
         value["Model"] = PROVIDERS[provider_id]["model"]
-    if not source.get("Voice"):
+    if not value["Voice"] and not (provider_id == "volcengine" and value["Model"] == "clone"):
         value["Voice"] = PROVIDERS[provider_id]["voice"]
-        if provider_id == "siliconflow":
-            value["Voice"] = value["Model"] + ":claire"
     if not value["RecordingHotkey"]:
         value["RecordingHotkey"] = "Ctrl+Alt"
     return value
@@ -205,29 +246,47 @@ def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
     probability = value["Probability"]
     if not math.isfinite(probability) or probability < 0 or probability > 100:
         raise ValueError("概率必须为 0～100")
+    if not math.isfinite(value["Speed"]) or value["Speed"] < 0.5 or value["Speed"] > 2.0:
+        raise ValueError("语速必须为 0.5～2.0 倍")
     timeout = value["SynthTimeoutSec"]
     if not math.isfinite(timeout) or timeout < 5 or timeout > 90:
         raise ValueError("合成超时必须为 5～90 秒")
     value["RecordingHotkey"] = shortcut_label(value["RecordingHotkey"])
     item = provider(value["Provider"])
     value["Address"] = item["base"]
-    if new_key.strip() and any(ch.isspace() for ch in new_key.strip()):
-        raise ValueError("语音 Key 不能包含空格或换行")
+    if value["Provider"] == "volcengine" and value["Model"] == "clone" and not value["Voice"].strip():
+        raise ValueError("请填写已训练的复刻音色 ID")
     if value["Enabled"]:
-        value["Device"] = require_device(value["Device"])
+        if not value["Model"] or not value["Voice"] or not value["Device"]:
+            raise ValueError("请选择模型、音色和虚拟声卡")
+        value["Device"] = resolve_device(value["Device"], list_audio_devices())
+        if not value["Device"]:
+            raise ValueError("所选声卡不可用")
         if not str(new_key or "").strip() and not load_key(key_file(root, value["Provider"])):
             raise ValueError("请先配置当前厂商的 Key")
-    # 桌面与手机发来的配置不一定带有完整的厂商历史，按模型合并以免切换时覆盖。
-    profiles = load_settings(root)["Profiles"]
-    for pid, incoming in value["Profiles"].items():
-        if isinstance(incoming, dict):
-            profiles[pid] = _merge_profile(profiles.get(pid), incoming)
-    pid = value["Provider"]
-    profiles[pid] = _merge_profile(profiles.get(pid), {
-        k: value[k] for k in ("Model", "Voice", "Instructions")
-    })
+    save_key(key_file(root, value["Provider"]), new_key)
+    existing = load_settings(root)
+    profiles = dict(existing.get("Profiles", {}))
+    profiles.update(value["Profiles"])
+    previous = profiles.get(value["Provider"])
+    previous = previous if isinstance(previous, dict) else {}
+    raw_model_voices = previous.get("ModelVoices", {})
+    model_voices = dict(raw_model_voices) if isinstance(raw_model_voices, dict) else {}
+    if previous.get("Model") and previous.get("Voice"):
+        model_voices[str(previous["Model"])] = str(previous["Voice"])
+    if value["Model"] and value["Voice"] and value["Provider"] != "volcengine":
+        model_voices[value["Model"]] = value["Voice"]
     value["Profiles"] = profiles
-    save_key(key_file(root, pid), new_key.strip())
+    value["Profiles"][value["Provider"]] = {
+        **previous,
+        "Model": value["Model"],
+        "Voice": value["Voice"],
+        "Instructions": value["Instructions"],
+        "StandardVoice": value["StandardVoice"],
+        "CloneVoice": value["CloneVoice"],
+        "Speed": value["Speed"],
+        "ModelVoices": model_voices,
+    }
     path = Path(root) / "data" / "voice-send.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
@@ -235,23 +294,7 @@ def save_settings(root: str, raw: Any, new_key: str = "") -> dict[str, Any]:
     os.replace(temporary, path)
     if not value["Enabled"]:
         cancel_jobs(root)
-    saved = load_settings(root)
-    if saved != value:
-        raise ValueError("语音设置写入后校验不一致，请刷新后重试")
-    return saved
-
-
-def _merge_profile(previous, incoming):
-    previous = previous if isinstance(previous, dict) else {}
-    merged = {**previous, **incoming}
-    voices = {}
-    for row in (previous, incoming):
-        if isinstance(row.get("ModelVoices"), dict):
-            voices.update(row["ModelVoices"])
-        if row.get("Model") and row.get("Voice"):
-            voices[row["Model"]] = row["Voice"]
-    merged["ModelVoices"] = voices
-    return merged
+    return value
 
 
 def shortcut_label(value: str) -> str:
@@ -321,28 +364,6 @@ def shortcut_matches_button(text: str, value: str) -> bool:
         return False
 
 
-def resolve_device(saved: str, devices: list[dict[str, str]]) -> str:
-    """只接受精确端点。旧 WPF 保存的是 WinRT 设备路径中间的一整段。"""
-    saved = saved.strip().casefold()
-    if saved:
-        matches = [d for d in devices if d["id"].casefold() == saved]
-        if not matches and re.fullmatch(r"\{0\.0\.0\.[0-9a-f]{8}\}\.\{[0-9a-f-]{36}\}", saved):
-            matches = [d for d in devices if d["id"].casefold().split("#")[-2:-1] == [saved]]
-    else:
-        # CABLE In 16ch 和 CABLE Input 是两个端点，不把扬声器当作兜底。
-        matches = [d for d in devices if re.fullmatch(
-            r"CABLE Input(?:\s*\(VB-Audio Virtual Cable\))?", d["name"].strip(), re.I
-        )]
-    return matches[0]["id"] if len(matches) == 1 else ""
-
-
-def require_device(saved: str) -> str:
-    selected = resolve_device(saved, list_audio_devices())
-    if not selected:
-        raise ValueError("所选声卡不可用，请刷新声卡并选择 CABLE Input")
-    return selected
-
-
 def list_audio_devices() -> list[dict[str, str]]:
     from winrt.windows.devices.enumeration import DeviceInformation
     from winrt.windows.media.devices import MediaDevice
@@ -368,6 +389,8 @@ def _headers(provider_id: str, key: str) -> dict[str, str]:
         raise ValueError("请填写 " + PROVIDERS[provider_id]["name"] + " Key")
     if provider_id == "breezeblue":
         return {"xi-api-key": str(key).strip(), "Content-Type": "application/json"}
+    if provider_id == "volcengine":
+        return {"X-Api-Key": str(key).strip(), "Content-Type": "application/json"}
     return {"Authorization": "Bearer " + str(key).strip(), "Content-Type": "application/json"}
 
 
@@ -437,6 +460,27 @@ def finalize_wave(data: bytes) -> bytes:
     raise ValueError("WAV 没有音频数据")
 
 
+def pad_short_speech(audio: bytes) -> bytes:
+    try:
+        with wave.open(io.BytesIO(audio), "rb") as source:
+            frames, rate = source.getnframes(), source.getframerate()
+            if frames >= rate:
+                return audio
+            channels, width = source.getnchannels(), source.getsampwidth()
+            pcm = source.readframes(frames)
+        if frames <= 0 or not 8000 <= rate <= 192000 or not 1 <= channels <= 8 or not 1 <= width <= 4:
+            raise ValueError("语音采样格式异常")
+        if len(pcm) != frames * channels * width:
+            raise ValueError("合成音频下载不完整")
+        output = io.BytesIO()
+        with wave.open(output, "wb") as target:
+            target.setparams((channels, width, rate, 0, "NONE", ""))
+            target.writeframes(pcm + bytes((rate - frames) * channels * width))
+        return output.getvalue()
+    except (wave.Error, EOFError) as exc:
+        raise ValueError("合成音频格式异常") from exc
+
+
 def validate_wave(path: str | os.PathLike[str]) -> float:
     with wave.open(str(path), "rb") as source:
         seconds = source.getnframes() / max(1, source.getframerate())
@@ -449,24 +493,20 @@ def validate_wave(path: str | os.PathLike[str]) -> float:
     return seconds
 
 
-def pad_short_speech(audio: bytes) -> bytes:
-    # 短句也能组成有效的微信录音。仅补全已完整下载的 PCM，翻唱原音频仍按原规则校验。
-    with wave.open(io.BytesIO(audio), "rb") as src:
-        frames, rate = src.getnframes(), src.getframerate()
-        if frames >= rate or frames <= 0:
-            return audio
-        channels, width = src.getnchannels(), src.getsampwidth()
-        if not 8000 <= rate <= 192000 or not 1 <= channels <= 8 or not 1 <= width <= 4:
-            raise ValueError("语音采样格式异常")
-        pcm = src.readframes(frames)
-        if len(pcm) != frames * channels * width:
-            raise ValueError("合成音频下载不完整")
-    out = io.BytesIO()
-    with wave.open(out, "wb") as dest:
-        dest.setparams((channels, width, rate, 0, "NONE", ""))
-        silence = b"\x80" if width == 1 else bytes(width)
-        dest.writeframes(pcm + silence * (rate - frames) * channels)
-    return out.getvalue()
+def _volc_error(code, mode, message=""):
+    # 仅用服务端信息分类，不把可能包含正文和凭据的原始响应传给界面。
+    detail = str(message).lower()
+    if code in (401, 403) or "auth" in detail:
+        hint = "API Key 无效或服务未开通"
+    elif code == 402 or any(word in detail for word in ("quota", "balance", "insufficient", "欠费", "额度")):
+        hint = "火山引擎额度不足，请检查账户"
+    elif code == 429:
+        hint = "请求过于频繁，请稍后重试"
+    elif mode == "clone":
+        hint = "请检查复刻音色 ID 和资源授权"
+    else:
+        hint = "请检查音色版本与合成模式"
+    return RuntimeError(f"火山引擎合成失败（{code}）：{hint}")
 
 
 def synthesize(
@@ -515,6 +555,28 @@ def synthesize(
                 timeout=timeout,
                 stream=True,
             )
+        elif provider_id == "volcengine":
+            mode = model if model in ("standard", "clone") else "standard"
+            resource = "seed-icl-2.0" if mode == "clone" else "seed-tts-2.0"
+            if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}", voice or ""):
+                raise ValueError("请填写有效的火山引擎音色 ID")
+            speed = float(settings.get("Speed", 1.0))
+            if not math.isfinite(speed) or speed < 0.5 or speed > 2.0:
+                raise ValueError("语速必须为 0.5～2.0 倍")
+            req_params: dict[str, Any] = {
+                "text": text,
+                "speaker": voice,
+                "audio_params": {"format": "pcm", "sample_rate": 24000, "speech_rate": round((speed - 1.0) * 100)},
+            }
+            if mode == "clone":
+                req_params["model"] = "seed-tts-2.0-standard"
+            response = session.post(
+                VOLCENGINE_BASE,
+                headers={**headers, "X-Api-Resource-Id": resource, "X-Api-Request-Id": str(uuid.uuid4())},
+                json={"req_params": req_params},
+                timeout=timeout,
+                stream=True,
+            )
         elif provider_id == "minimax":
             response = session.post(
                 item["base"] + "/t2a_v2",
@@ -555,6 +617,8 @@ def synthesize(
         headers_ms = int((time.monotonic() - started) * 1000)
         status = response.status_code
         if not 200 <= status < 300 or status == 202:
+            if provider_id == "volcengine":
+                raise _volc_error(status, model)
             raise RuntimeError(
                 f"{item['name']} HTTP {status}：请检查 Key、余额、模型和音色"
             )
@@ -569,11 +633,49 @@ def synthesize(
                     + "：请检查 Key 权限、余额和音色"
                 )
             audio = bytes.fromhex((payload.get("data") or {}).get("audio") or "")
-        if provider_id in ("siliconflow", "deepseek", "breezeblue"):
+        if provider_id in ("siliconflow", "deepseek"):
             audio = finalize_wave(audio)
+        if provider_id == "volcengine":
+            import base64
+            chunks: list[bytes] = []
+            try:
+                decoder = json.JSONDecoder()
+                payload = audio.decode("utf-8")
+                cursor = 0
+                while cursor < len(payload):
+                    if payload[cursor].isspace():
+                        cursor += 1
+                        continue
+                    event, cursor = decoder.raw_decode(payload, cursor)
+                    if not isinstance(event, dict):
+                        raise ValueError()
+                    code = int(event.get("code", -1))
+                    if code == 20000000:
+                        break
+                    if code != 0:
+                        raise _volc_error(code, mode, event.get("message"))
+                    if event.get("data"):
+                        chunks.append(base64.b64decode(event["data"], validate=True))
+                else:
+                    raise ValueError("缺少合成完成事件")
+            except RuntimeError:
+                raise
+            except (TypeError, ValueError) as exc:
+                raise ValueError("火山引擎返回了无法识别的音频数据") from exc
+            pcm = b"".join(chunks)
+            if not pcm or len(pcm) % 2:
+                raise ValueError("火山引擎返回了不完整的 PCM 音频")
+            import io
+            output = io.BytesIO()
+            with wave.open(output, "wb") as writer:
+                writer.setnchannels(1)
+                writer.setsampwidth(2)
+                writer.setframerate(24000)
+                writer.writeframes(pcm)
+            audio = output.getvalue()
         if not audio:
             raise ValueError("语音接口未返回音频")
-        Path(file).write_bytes(pad_short_speech(audio))
+        Path(file).write_bytes(audio)
         validate_wave(file)
         return {
             "RequestMs": int((time.monotonic() - started) * 1000),
@@ -596,7 +698,7 @@ def provider_choices(
             [{"Id": BREEZE_DEFAULT_VOICE, "Name": "大肥鱼（机灵版）"}]
             if voices
             else [
-                {"Id": BREEZE_DEFAULT_MODEL, "Name": "Breeze TTS 2 · 中英双语版（默认，中文性能更好）"},
+                {"Id": BREEZE_DEFAULT_MODEL, "Name": "Breeze TTS 2 · 中英双语版（默认）"},
                 {"Id": "breeze-tts-2-multilingual", "Name": "Breeze TTS 2 · 多语言版"},
             ]
         )
@@ -635,9 +737,26 @@ def provider_choices(
             if voices
             else [{"Id": DEEPSEEK_MODEL, "Name": "DeepSeek 语音合成（按字符计费）"}]
         )
+    elif provider_id == "volcengine":
+        if voices:
+            selected = selected or (VOLCENGINE_STANDARD_VOICE if model != "clone" else "")
+            presets = ([
+                {"Id": VOLCENGINE_STANDARD_VOICE, "Name": "Vivi 2.0"},
+                {"Id": "zh_female_tuanzi_uranus_bigtts", "Name": "团子 2.0"},
+                {"Id": "zh_female_linjianvhai_uranus_bigtts", "Name": "邻家女孩 2.0"},
+                {"Id": "zh_female_qingxinnvsheng_uranus_bigtts", "Name": "清新女声 2.0"},
+                {"Id": "zh_male_shenyeboke_uranus_bigtts", "Name": "深夜播客 2.0"},
+            ]
+                       if model != "clone" else [])
+        else:
+            selected = selected or "standard"
+            presets = [
+                {"Id": "standard", "Name": "豆包语音合成 2.0"},
+                {"Id": "clone", "Name": "豆包声音复刻 2.0"},
+            ]
     else:
+        selected = selected or (item["voice"] if voices else item["model"])
         model = model or item["model"]
-        selected = selected or (model + ":claire" if voices else item["model"])
         presets = (
             [
                 {"Id": model + ":claire", "Name": "温柔女声 Claire（默认）"},
@@ -664,15 +783,18 @@ def provider_choices(
             continue
         seen.add(choice_id)
         result.append({"Id": choice_id, "Name": str(choice.get("Name") or choice_id)})
-    if selected not in seen:
+    if selected and selected not in seen:
         result.append({"Id": selected, "Name": "已保存的自定义" + ("音色" if voices else "模型")})
     return result
 
 
 def catalog(provider_id: str, key: str, voices: bool, search: str = "", model: str = "") -> list[dict[str, str]]:
     provider(provider_id)
-    if provider_id == "deepseek":
-        return provider_choices(provider_id, [], "", voices)
+    if provider_id in ("deepseek", "volcengine"):
+        options = provider_choices(provider_id, [], "", voices, model)
+        if provider_id == "volcengine" and voices and search.strip():
+            return [v for v in options if search.strip().casefold() in (v["Id"] + v["Name"]).casefold()]
+        return options
     headers = _headers(provider_id, key)
     with _session() as session:
         if provider_id == "breezeblue":
@@ -741,6 +863,8 @@ def check_key(provider_id: str, key: str) -> tuple[bool, str]:
     provider(provider_id)
     if not str(key or "").strip():
         return False, "请先填写 " + PROVIDERS[provider_id]["name"] + " Key"
+    if provider_id == "volcengine":
+        return False, "火山引擎没有独立的鉴权探测接口，请通过试听验证 Key、资源权限和音色"
     try:
         if provider_id == "deepseek":
             response = _session().get(
@@ -765,58 +889,73 @@ def _media_player_play(
 ) -> None:
     from winrt.windows.devices.enumeration import DeviceInformation
     from winrt.windows.foundation import Uri
-    from winrt.windows.media.playback import MediaPlaybackState, MediaPlayer
+    from winrt.windows.media.playback import MediaPlayer
+    try:
+        from winrt.windows.media.playback import MediaPlaybackState
+    except ImportError:
+        # Older WinRT bindings exposed the state enum under this name.
+        from winrt.windows.media.playback import MediaPlayerState as MediaPlaybackState
 
     async def play() -> None:
-        device = await asyncio.wait_for(DeviceInformation.create_from_id_async(device_id), timeout=3)
+        device = await asyncio.wait_for(
+            DeviceInformation.create_from_id_async(device_id), timeout=3
+        )
         if device is None:
             raise ValueError("播放设备已断开")
         player = MediaPlayer()
-        ended = threading.Event()
-        failed = threading.Event()
+        ended = asyncio.Event()
+        failed = {"value": False}
+        loop = asyncio.get_running_loop()
+        seconds = validate_wave(file)
 
         def on_ended(_sender: Any, _args: Any) -> None:
-            ended.set()
+            loop.call_soon_threadsafe(ended.set)
 
-        def on_failed(_sender: Any, args: Any) -> None:
-            # WinRT 在回调线程上报告错误，直接抛异常不会传到录音任务。
-            failed.set()
-            ended.set()
+        def on_failed(_sender: Any, _args: Any) -> None:
+            failed["value"] = True
+            loop.call_soon_threadsafe(ended.set)
 
         try:
             player.audio_device = device
             player.real_time_playback = True
             player.add_media_ended(on_ended)
             player.add_media_failed(on_failed)
-            # WinRT Uri 会将已转义的 UTF-8 中文路径错误解码。交给它处理原生绝对路径。
+            # WinRT Uri 需要原生绝对路径，避免对中文和百分号再次解码。
             player.set_uri_source(Uri(str(Path(file).resolve())))
-            seconds = validate_wave(file)
             if cancelled():
                 raise RuntimeError("语音发送已取消")
             check()
             started = time.monotonic()
             player.play()
+            if failed["value"]:
+                raise RuntimeError("虚拟声卡播放失败，请检查输出设备与音频格式")
             while not ended.is_set():
                 if cancelled():
                     raise RuntimeError("语音发送已取消")
                 elapsed = time.monotonic() - started
-                if elapsed >= seconds:
-                    # 结束通知丢失时，只有播放器已停在这个 WAV 的末尾才允许松键发送。
-                    # 中途暂停、尚未开始和播放卡住都不能只按计时判为成功。
-                    session = player.playback_session
-                    if session.playback_state == MediaPlaybackState.PAUSED:
-                        duration = session.natural_duration.total_seconds()
-                        position = session.position.total_seconds()
-                        if abs(duration - seconds) <= 0.02 and abs(position - duration) <= 0.01:
+                session = getattr(player, "playback_session", None)
+                if elapsed >= seconds and session is not None:
+                    state = getattr(session, "playback_state", None)
+                    duration_value = getattr(session, "natural_duration", None)
+                    position_value = getattr(session, "position", None)
+                    if duration_value is not None and position_value is not None:
+                        duration = duration_value.total_seconds()
+                        position = position_value.total_seconds()
+                        paused = getattr(MediaPlaybackState, "PAUSED", None)
+                        if (state == paused and abs(duration - seconds) <= 0.02
+                                and abs(position - duration) <= 0.01):
                             break
                 if elapsed > seconds + 3:
                     raise RuntimeError("音频设备播放超时")
                 check()
                 await asyncio.sleep(0.08)
-            if failed.is_set():
+            if failed["value"]:
                 raise RuntimeError("虚拟声卡播放失败，请检查输出设备与音频格式")
         finally:
-            player.close()
+            try:
+                player.pause()
+            finally:
+                player.close()
 
     asyncio.run(play())
 

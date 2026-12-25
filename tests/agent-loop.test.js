@@ -119,6 +119,28 @@ test('tool diagnostics never infer execution failure from plugin text', async ()
   assert.ok(lines.includes('[agent] stage=result tool=lookup status=returned'));
 });
 
+test('tool failures log only sanitized error categories, never exception details', async () => {
+  const lines = [];
+  const secret = '私密正文 token=private-token-123';
+  const errors = {
+    a: Object.assign(new Error(secret), { code: 'plugin_error' }),
+    b: Object.assign(new Error(secret), { name: 'WorkerExited' }),
+    c: Object.assign(new Error(secret), { code: 'bad code ' + secret, name: secret }),
+  };
+  const llm = model(batch(call('1'), call('2', 'lookup', '{"query":"b"}'), call('3', 'lookup', '{"query":"c"}')), answer());
+  await runAgentLoop({ llm, maxCalls: 3, logger: { debug: line => lines.push(line) },
+    tools: [lookup(({ query }) => { throw errors[query]; })] });
+  const results = llm.requests[1].continuation.filter(message => message.role === 'tool');
+  assert.deepEqual(results.map(message => message.content),
+    ['{"error":"tool_failed"}', '{"error":"tool_failed"}', '{"error":"tool_failed"}']);
+  assert.deepEqual(lines.filter(line => line.includes('status=failed')), [
+    '[agent] stage=result tool=lookup status=failed code=plugin_error',
+    '[agent] stage=result tool=lookup status=failed code=WorkerExited',
+    '[agent] stage=result tool=lookup status=failed code=unknown',
+  ]);
+  for (const line of lines) assert.doesNotMatch(line, /私密正文|private-token-123|bad code/);
+});
+
 test('bounded UTF-8 results and generic tool failures are sent only as tool messages', async () => {
   const llm = model(batch(call('1'), call('2', 'lookup', '{"query":"b"}')), answer());
   const marker = 'private failure detail';

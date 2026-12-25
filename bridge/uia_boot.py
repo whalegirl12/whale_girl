@@ -32,6 +32,11 @@ TREE_MARKERS = (
     "mmui::ChatSessionList",
     "mmui::XTableView",
     "mmui::ChatSessionCell",
+    # 4.2.x 的「发现/朋友圈」页没有会话列表，只有主视图和左侧导航；
+    # 不加这两项的话 tree_state 在朋友圈页永远返回 shell，
+    # 恢复逻辑会以为树坏了，又按热键把已经打开的控件树关掉。
+    "mmui::MainView",
+    "mmui::MainTabBar",
 )
 SESSION_MARKERS = ("mmui::ChatSessionList", "mmui::ChatSessionCell")
 

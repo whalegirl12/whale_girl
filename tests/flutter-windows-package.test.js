@@ -21,6 +21,7 @@ const voiceReplyPython = read('bridge/voice_reply.py');
 const coverAudioPython = read('bridge/cover_audio.py');
 const releaseScript = read('scripts/build-release.ps1');
 const buildWorkflow = read('.github/workflows/build.yml');
+const payload = read('scripts/package-payload.js');
 
 function section(text, name) {
   const start = text.search(new RegExp(`^\\[${name}\\]\\r?$`, 'm'));
@@ -69,10 +70,18 @@ test('installer packages the Flutter entry, DLLs and isolated runtime', () => {
   assert.match(files, /launcher_flutter\\build\\windows\\x64\\runner\\Release\\WhaleLauncher\.exe/);
   assert.match(files, /Release\\\*\.dll"; DestDir: "\{app\}"/);
   assert.match(files, /Release\\launcher_runtime\\\*"; DestDir: "\{app\}\\launcher_runtime"/);
+  assert.match(files, /launcher_flutter\\scripts\\diagnostic-report\.cjs/);
+  assert.match(files, /tools\\remote-console\\desktop-proxy\.js/);
+  assert.match(files, /tools\\remote-console\\linux-adapter\.js/);
+  assert.match(files, /Source: "\{#DocsDir\}\\\*"; DestDir: "\{app\}\\docs"/);
+  assert.doesNotMatch(files, /Source: "\.\.\\docs\\\*"/);
+  assert.match(workflow, /package-payload\.js stage windows/);
+  assert.match(workflow, /package-payload\.js verify-docs windows/);
   assert.doesNotMatch(files, /launcher\\publish\\WhaleLauncher\.exe/);
   assert.match(files, /dotnet\\\*/);
 
   const del = section(iss, 'InstallDelete');
+  assert.match(del, /Name: "\{app\}\\docs"/);
   assert.match(del, /Name: "\{app\}\\launcher_runtime"/);
   assert.match(del, /Name: "\{app\}\\runtime\\dotnet"/);
   for (const stale of ['data\\flutter_assets', 'data\\icudtl.dat', 'data\\app.so']) {
@@ -81,6 +90,22 @@ test('installer packages the Flutter entry, DLLs and isolated runtime', () => {
   assert.doesNotMatch(del, /Name: "\{app\}\\data"/, 'must not delete the user data directory');
   assert.match(iss, /Type: filesandordirs; Name: "\{app\}\\data\\media-cache"/);
   assert.match(iss, /Type: filesandordirs; Name: "\{app\}\\launcher_runtime"/);
+});
+
+test('Linux archive and Docker image stages use the platform payload allowlist', () => {
+  for (const profile of ['linux-desktop', 'linux-server', 'docker']) {
+    assert.ok(payload.includes(`'${profile}'`), profile);
+  }
+  for (const file of ['installer/linux/build-server-package.sh', 'installer/linux/build-desktop-package.sh']) {
+    assert.match(read(file), /package-payload\.js" stage linux-/);
+    assert.doesNotMatch(read(file), /for entry in package\.json server\.js src bridge/);
+  }
+  for (const file of ['installer/linux/docker/Dockerfile.browser', 'installer/linux/docker/Dockerfile.headless']) {
+    const text = read(file);
+    assert.match(text, /package-payload\.js stage docker/);
+    assert.match(text, /COPY --from=whale_payload \/payload\/ \.\//);
+    assert.doesNotMatch(text, /COPY docs \.\/docs\//);
+  }
 });
 
 test('launcher resolves the installation root from the executable shortcut target', () => {

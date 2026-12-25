@@ -1,9 +1,10 @@
 # 鲸鲸 Linux 部署与验收
 
-> 当前状态：Docker headless/browser 已验证微信 `4.1.13.29` 启动、二维码读取、
-> 网页桌面操作、组件恢复和卷持久化，详见 [Docker 验收记录](linux-docker-verification.md)。
-> 真实账号登录与收发、原生 systemd 开机启动及七天稳定性仍待实测。
-> 没有 `linux/bridge-certification.json` 或证据不匹配时，不得发布 Linux 正式支持版本。
+> 当前状态：Linux 运行时代码与部署入口已具备，但仓库当前不包含
+> `linux/bridge-certification.json`，**尚未通过正式认证，不得发布 Linux 正式支持版本**。
+> Docker、原生 systemd 与 Flutter 桌面按本文步骤部署；真实账号登录、收发、数据库回读、
+> 二维码与网页桌面操作、开机启动、故障恢复、迁移和 168 小时稳定性仍需在目标实机逐项验收。
+> 发布门禁见文末「发布认证」。
 
 ## 1. Profile
 
@@ -42,6 +43,8 @@ Linux 配置写在现有 `config.json` 的 `linux` 节中。完整模板见
 ```
 
 配置冲突会直接报错，不会自动把虚拟会话改成用户桌面，也不会启动第二个微信。
+`attached` 只能配合 `host-x11`；`xvfb` 会话必须使用 `managed` 微信。
+`server-browser` 要求 `browserDesktop: true` 且 Web 开启，`server-headless` 不能开启网页桌面。
 
 ## 2. 统一 CLI
 
@@ -54,15 +57,25 @@ Linux 配置写在现有 `config.json` 的 `linux` 节中。完整模板见
 原生安装会建立 `/usr/local/bin/whale-linux`。
 
 ```bash
-whale-linux init
+whale-linux init --profile server-headless --force
 whale-linux doctor
 whale-linux start
+whale-linux restart
 whale-linux reload
 whale-linux status
 whale-linux logs --component bridge
 whale-linux diagnostics
+whale-linux pairing
+whale-linux backup -o /secure/whale-linux.tar.gz
+whale-linux restore /secure/whale-linux.tar.gz --preflight
+whale-linux control-status
 whale-linux stop
 ```
+
+`logs --component` 可为 `supervisor`、`kernel`、`bridge`、`web` 或 `stream`，`--lines` 默认 200。
+`pairing` 生成网页控制台配对 Key，`pairing --revoke` 吊销旧 Key；`backup`、`restore`、
+`migrate` 和 `control-*` 的用法分别见下文对应章节。命令输出 JSON；`start --foreground`
+会同时把 Supervisor 日志直接写到终端，排障时使用，正常情况下用默认后台启动。
 
 初始化示例：
 
@@ -106,6 +119,24 @@ whale-linux reload
   再写入认证记录。
 - `DISPLAY` 和 `DBUS_SESSION_BUS_ADDRESS` 指向当前图形会话。
 - AT-SPI、`xprop`、`xwininfo` 和 Qt accessibility 可用。
+- 系统 Python 3 及桌面运行库（GTK 3、AT-SPI、x11-utils 等）。
+
+### 预构建归档（tar.gz）
+
+Linux 发布产物是 gzip 压缩的 tar 包，不是 ZIP。`whale-linux-desktop-V.tar.gz` 用于桌面，
+`whale-linux-server-V.tar.gz` 用于原生服务器；基础名带 `-slim` 的是精简包（如
+`whale-linux-server-V-slim.tar.gz`），使用系统 Node.js（要求 ≥22）而不携带包内 Node.js。
+完整包内置 Node.js 24.24.0，所有 Linux 归档都
+携带 `runtime/ffmpeg/bin/ffmpeg`（FFmpeg 9.1）。下载后先用 `SHA256SUMS.txt` 或同名的
+`.sha256` 文件核对完整性，再解压到保持可写的目录。
+
+桌面归档保留完整目录结构，入口是
+`launcher_flutter/build/linux/x64/release/bundle/whale_launcher`。启动器通过包内
+`linux/bin/whale-linux` 启动并连接 Supervisor，因此仍需满足上面的图形会话、微信与系统
+Python 依赖。首次运行先在同一目录执行 `./linux/bin/whale-linux doctor`，按输出修复缺项；
+随后从启动器或 `./linux/bin/whale-linux start` 启动。
+
+服务器归档的使用方法见第 4 节；命名、校验和与发布门禁见仓库 `docs/打包与签名.md`。
 
 `host-x11 + attached` 只附着用户已启动的微信：
 
@@ -134,7 +165,7 @@ Linux Flutter 的 data 目录由 `WHALE_DATA_HOME`、`XDG_DATA_HOME` 或
 
 ## 4. 原生服务器
 
-安装：
+从服务器版归档解压后的根目录，或仓库源码根目录执行安装：
 
 ```bash
 sudo WHALE_SERVICE_USER=whale-girl \
@@ -142,8 +173,10 @@ sudo WHALE_SERVICE_USER=whale-girl \
 ```
 
 安装器创建专用服务用户、`/opt/whale-girl`、`/etc/whale-girl`、
-`/var/lib/whale-girl` 和 systemd unit。它只修改新建目录和挂载根目录的属主，
-不会递归重写未知微信数据。
+`/var/lib/whale-girl` 和 systemd unit，并通过 `apt` 安装 Python、AT-SPI、Xvfb、Openbox、
+PulseAudio、ffmpeg 等运行依赖（需要能访问 Ubuntu 软件源）。它只设置新建的配置/数据目录
+属主，不会递归重写授权的微信账号数据。完整归档自带 Node.js 24.24.0，精简归档要求系统已装
+Node.js ≥22。
 
 安装后的管理命令使用 `sudo whale-linux ...`，由包装脚本切换为服务用户，
 继承与 systemd 相同的配置、数据和 socket 路径。网页停止业务保留管理通道，
@@ -152,8 +185,7 @@ CLI `stop` 和关闭窗口时的 `stop-runtime` 才关闭整个 runtime。
 默认备份用于迁移；`whale-linux backup --same-machine` 额外包含本机桥接游标、
 发送队列和核对记录。恢复及进程重启后自动发送保持暂停，需通过
 `control-recover` 的实际状态检查；网页「微信与登录」也提供接管、释放和恢复入口。
-网页恢复会先核对备份中的 Linux 运行配置；与当前会话不一致时会拒绝恢复，
-需要先单独调整运行配置并重启，再恢复业务数据。
+网页恢复对归档内 Linux 运行配置的核对规则见第 7 节。
 
 首次运行前：
 
@@ -205,7 +237,15 @@ docker compose exec whale-girl whale-linux pairing
 - **切换版型**。将根目录 `.env` 中的 `WHALE_EDITION` 改为 `headless` 或 `browser`，重新运行启动脚本。保持同一项目名，两版共用 `/config` 与 `/data` 命名卷。切换会中断当前会话，建议先结束人工操作。
 - **停用与更新**。用 `docker compose stop` 正常停止，用 `docker compose start` 恢复。更新源码后重新运行启动脚本即可。`docker compose down` 保留命名卷，**不要加 `-v`**。下载新版源码后记得保留原 `.env`。
 - **自定义设置**。按需复制[配置示例](../installer/linux/docker/release.env.example)到源码根目录并命名为 `.env`。端口冲突或 Windows 提示禁止访问套接字时，可设置 `WHALE_CONSOLE_PORT=18788`，再重新启动。用 `docker compose port whale-girl 8788` 查看实际地址。
-- **构建报错**。若提示微信包校验失败，官方可能已更新同名文件。请更新源码获取已验证的新版本，或用 `WECHAT_DEB_URL` 指向自备的同版本缓存，保留校验。当前支持 `4.1.13.29`，安装包 SHA-256 见[验收记录](linux-docker-verification.md)。若等待超时，先执行 `docker compose ps` 和 `docker compose logs --tail 60` 排查。若不识别 `--wait`，请升级 Compose 插件。
+- **构建报错**。若提示微信包校验失败，官方可能已更新同名文件。请更新源码获取已验证的新版本，或用 `WECHAT_DEB_URL` 指向自备的同版本缓存，并用 `WECHAT_DEB_SHA256` 提供与之匹配的校验值，保留校验。当前目标版本为 `4.1.13.29`；仓库 Compose 默认值登记的官方安装包 SHA-256 是 `d5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b`，ELF 的 SHA-256 与只读布局见仓库 `docs/linux-wcdb-layout.md`。若等待超时，先执行 `docker compose ps` 和 `docker compose logs --tail 60` 排查。若不识别 `--wait`，请升级 Compose 插件。
+
+### 发行压缩包
+
+发布流水线还会生成 `whale-docker-V.tar.gz`（完整部署包）和 `whale-docker-V-slim.tar.gz`
+（仅含 `docker-update.*` 升级脚本与 `docker-images.json` 的升级包），校验值见 `SHA256SUMS.txt`。完整包解压后按包内
+`README.md` 运行 `docker-start.cmd` 或 `sh docker-start.sh`；精简包解压到单独目录，在原部署
+目录调用新版 `docker-update.cmd` 或 `sh <解压目录>/docker-update.sh`。升级只切换并回退镜像，
+不替代数据备份；镜像摘要和候选/正式包的规则见仓库 `docs/打包与签名.md`。
 
 ### 远程访问与运行约束
 
@@ -287,8 +327,15 @@ whale-linux migrate /secure/source.tar.gz \
 恢复先校验归档版本、路径、符号链接、条目列表和 SHA-256，再写入目标。
 成功恢复后 `restore-state.json` 要求重新做账号、授权和队列核对，不自动发送。
 
-迁移矩阵覆盖计划中的六条路径，以及 Docker 轻量/可视化往返。目标端重新确认
-模型、账号、插件和权限是强制步骤。
+`migrate` 当前**只做预检**，返回目标 profile、兼容性、警告和阻断项，不写出目标实例，
+也不替代备份与恢复。预检通过后，在目标端用 `restore` 或网页「系统与备份」恢复，并重新确认
+模型、账号、插件和权限。支持的有向路径：`windows → ubuntu-desktop`、`windows → docker`、
+`ubuntu-desktop → docker`、`docker → native-server`、`native-server → docker`，以及
+`docker-headless ⇄ docker-browser`（两个方向）。
+
+网页端的备份预检、恢复和迁移预检只接受位于 `WHALE_DATA_HOME` 内的归档路径；CLI 的
+`backup -o` / `restore` 可处理任意本机路径。网页恢复会先核对归档中的 `linux` 运行配置，
+与当前实例不一致时返回冲突，要求先单独调整运行配置并重启，再恢复业务数据。
 
 ## 8. Web 控制台
 
@@ -324,9 +371,11 @@ node tests/linux-profile-contract.test.js
 node tests/linux-web-console.test.js
 node tests/linux-deployment.test.js
 node tests/linux-certification.test.js
+node tests/linux-inbound-contract.test.js
+node tests/remote-console-loopback.test.js
 cd launcher_flutter
 flutter analyze
-flutter test test/linux_runtime_client_test.dart
+flutter test test/linux_runtime_client_test.dart test/launcher_api_loopback_test.dart
 ```
 
 Linux 实机还需要：
@@ -339,6 +388,9 @@ dbus-run-session -- xvfb-run -a \
 以及真实微信登录、授权私聊、群聊 @、图片、表情、语音、网页桌面双客户端互斥、
 系统重启、Docker 卷迁移和七天稳定性验收。
 
+在 Windows 上运行 `test_bridge_linux*.py` 会跳过 Linux 专用用例（涉及 AT-SPI、真实 X11 等），
+因此那部分通过数不能当作 Linux 实机结果；须在 Ubuntu 24.04 x86_64 上复跑。
+
 ## 10. 发布认证
 
 发布前在冻结的候选提交上生成 `linux/bridge-certification.json`，至少记录：
@@ -350,6 +402,11 @@ dbus-run-session -- xvfb-run -a \
 - Ubuntu X11、Wayland/XWayland、Ubuntu Xvfb、原生服务器、两种 Docker
 - 故障恢复、六条迁移和环境证据
 - 每个 required 功能的脱敏证据文件 SHA-256
+
+仓库当前**不包含** `linux/bridge-certification.json`，`linux/feature-parity.json` 中仍有
+`backend-only` 和 `certification-required` 的必需功能。因此下面的门禁当前预期失败，
+`.github/workflows/linux.yml` 的 `package-server` 也会被 `certification` 任务挡住；
+这是有意设置的发布门禁。不要手写占位认证绕过它，应先在目标实机收集证据。
 
 门禁：
 
@@ -367,4 +424,4 @@ node linux/scripts/check-bridge-certification.js \
 - 环境、迁移或恢复证据缺失
 - 认证 commit 与 HEAD 不一致
 
-当前代码没有伪造认证文件。Linux 正式支持状态必须在实机证据齐备后再标记。
+仓库没有占位认证文件；Linux 正式支持状态必须在实机证据齐备后再标记。

@@ -46,7 +46,8 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: pwsh
         run: |
-          $files = @(git diff --name-only ${{ github.event.pull_request.base.sha }} HEAD)
+          # main 前进后事件中的 base.sha 可能已不在两层浅克隆中；第一父提交就是实际合并基线。
+          $files = @(git diff --name-only HEAD^1 HEAD)
           if ($LASTEXITCODE -ne 0) { throw '无法判断 PR 改动' }
           $ciChanged = $files -match '^(\.github/workflows/tests\.yml|scripts/test-tasks\.(js|json))$'
           function Matches([string[]]$patterns) {
@@ -93,7 +94,7 @@ jobs:
       - name: Python 依赖（Node / Python 桥接回归）
         if: always() && (matrix.suite == 'node' || matrix.suite == 'python')
         shell: pwsh
-        run: python -m pip install --disable-pip-version-check --quiet numpy pillow cryptography requests
+        run: python -m pip install --disable-pip-version-check --quiet numpy pillow cryptography requests psutil
       - name: 准备 actionlint（检查由共用任务执行）
         if: always() && matrix.suite == 'node'
         shell: pwsh
@@ -166,6 +167,8 @@ jobs:
 
       - name: Node 单元测试（零 npm 依赖，含 Python 桥接回归）
         if: always() && matrix.suite == 'node'
+        env:
+          WHALE_NODE_TEST_CONCURRENCY: '1'
         shell: pwsh
         run: node scripts/test-tasks.js --task node-tests --report artifacts/test-tasks/node-tests.json
 

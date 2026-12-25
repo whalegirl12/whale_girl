@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
+import '../../app/launcher_stickers_operations.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_api.dart';
 import '../../ui/tokens/launcher_tokens.dart';
@@ -85,6 +86,7 @@ class _StickersPageState extends State<StickersPage> {
   late bool _kernelReady;
   int _loadGeneration = 0;
   int _kernelGeneration = 0;
+  bool _lastNodeUp = false;
   bool _loading = true;
   bool _busy = false;
   bool _refreshing = false;
@@ -115,13 +117,53 @@ class _StickersPageState extends State<StickersPage> {
   int _pendingJobs = 0;
 
   LauncherAppController get c => widget.controller;
+  LauncherStickersOperations get stickersOperations =>
+      LauncherStickersOperations(c.api);
   void _packSetState(VoidCallback update) => setState(update);
+
+  static const _draftScope = 'launcher/settings/stickers';
+  bool _draftReady = false, _restoringDraft = false;
+  Map<String, Object?> _draftSnapshot() => {
+        'enabled': _enabled,
+        'mode': _mode,
+        'fallback': _fallback,
+        'ensureSend': _ensureSend,
+        'collectReceived': _collectReceived,
+        'probability': _probability,
+        'directory': _directoryField.text,
+      };
+  void _stageDraft() {
+    if (_draftReady && !_restoringDraft) {
+      c.themeSettingsDrafts.update(_draftScope, _draftSnapshot());
+    }
+  }
+
+  void _openDraft() {
+    c.themeSettingsDrafts.open(_draftScope, _draftSnapshot());
+    final values = c.themeSettingsDrafts.read(_draftScope);
+    _enabled = values['enabled'] as bool;
+    _mode = values['mode'] as String;
+    _fallback = values['fallback'] as bool;
+    _ensureSend = values['ensureSend'] as bool;
+    _collectReceived = values['collectReceived'] as bool;
+    _probability = (values['probability'] as num).toDouble();
+    _directoryField.text = values['directory'] as String;
+    _draftReady = true;
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _stageDraft();
+  }
 
   @override
   void initState() {
     super.initState();
     _kernelReady = c.snapshot.nodeReady;
+    _lastNodeUp = c.snapshot.nodeUp;
     c.addListener(_controllerChanged);
+    _directoryField.addListener(_stageDraft);
     _load();
   }
 
@@ -135,14 +177,24 @@ class _StickersPageState extends State<StickersPage> {
   }
 
   void _controllerChanged() {
-    if (!mounted || _kernelReady == c.snapshot.nodeReady) return;
+    if (!mounted) return;
+    final nodeUp = c.snapshot.nodeUp;
+    final becameUp = !_lastNodeUp && nodeUp;
+    _lastNodeUp = nodeUp;
+    final becameReady = _kernelReady != c.snapshot.nodeReady;
     _kernelReady = c.snapshot.nodeReady;
-    _kernelGeneration++;
-    if (_kernelReady) {
-      // 页面可能先显示了本地只读快照，内核就绪后必须重新取在线图库。
+    if (becameReady) _kernelGeneration++;
+    if (!nodeUp || !_kernelReady) {
+      if (_online) {
+        setState(() => _online = false);
+      } else {
+        setState(() {});
+      }
+      return;
+    }
+    setState(() {});
+    if ((becameUp || becameReady) && !_loading && !_refreshing) {
       unawaited(_load(silent: true));
-    } else {
-      setState(() => _online = false);
     }
   }
 
@@ -165,7 +217,7 @@ class _StickersPageState extends State<StickersPage> {
       try {
         final status = await c.api.stickersStatus();
         data = status.data;
-        online = _kernelReady && status.online;
+        online = c.snapshot.nodeUp && _kernelReady && status.online;
       } on LauncherApiException catch (error) {
         if (error.code == 'endpoint') rethrow;
         online = false;
@@ -194,6 +246,7 @@ class _StickersPageState extends State<StickersPage> {
       };
       final enabled = data['enabled'] == true;
       setState(() {
+        _restoringDraft = true;
         _online = online;
         _enabled = enabled;
         _mode = '${data['mode'] ?? ''}';
@@ -232,6 +285,8 @@ class _StickersPageState extends State<StickersPage> {
         _error = null;
         if (!silent) _notice = null;
         _loading = false;
+        _openDraft();
+        _restoringDraft = false;
         _refreshing = false;
       });
       if (refreshPacks && online && enabled) {
@@ -403,10 +458,12 @@ class _StickersPageState extends State<StickersPage> {
   }
 
   Future<void> _save({bool reload = false}) async {
-    if (_busy) return;
+    if (_busy || !_draftReady) return;
     setState(() => _busy = true);
-    final ok = await c.savePatch(
-      <String, dynamic>{
+    final savedDraft = _draftSnapshot();
+    var ok = true;
+    try {
+      await stickersOperations.saveConfig(<String, dynamic>{
         'features.stickers': _enabled,
         'sticker.mode': _mode,
         'sticker.fallback': _mode == 'smart' && _fallback,
@@ -415,9 +472,15 @@ class _StickersPageState extends State<StickersPage> {
         'sticker.collectReceived': _collectReceived,
         if (_directoryField.text.trim().isNotEmpty)
           'sticker.dir': _directoryField.text.trim(),
-      },
-      done: '表情包设置已保存',
-    );
+      });
+    } catch (_) {
+      ok = false;
+    }
+    if (ok) {
+      final latest = c.themeSettingsDrafts.read(_draftScope);
+      c.themeSettingsDrafts.commit(_draftScope, savedDraft);
+      c.themeSettingsDrafts.update(_draftScope, latest);
+    }
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -436,9 +499,7 @@ class _StickersPageState extends State<StickersPage> {
       _error = null;
     });
     try {
-      final result =
-          await c.api.post('/api/stickers/rescan', <String, dynamic>{});
-      if (!result.ok) throw LauncherApiException(result.error ?? '重新扫描失败');
+      await stickersOperations.rescan();
       await _load(silent: true);
       if (mounted) setState(() => _notice = '图库与含义索引已重新检查');
     } catch (error) {
@@ -460,15 +521,13 @@ class _StickersPageState extends State<StickersPage> {
 
   Future<void> _testSend() async {
     try {
-      final result = await c.api.post('/api/stickers/test', <String, dynamic>{
-        'chat': _testChat.text.trim(),
-        if (_currentGroup != null) 'emotion': _category,
-      });
+      await stickersOperations.testSend(
+          _testChat.text.trim(), _currentGroup == null ? null : _category);
       if (!mounted) return;
       await showAppDialog(
         context,
-        title: result.ok ? '测试已排队' : '测试失败',
-        body: result.ok ? '排队不代表送达，请到微信确认。' : result.error ?? '未知错误',
+        title: '测试已排队',
+        body: '排队不代表送达，请到微信确认。',
         confirm: '知道了',
       );
     } catch (error) {
@@ -489,9 +548,16 @@ class _StickersPageState extends State<StickersPage> {
       return;
     }
     try {
-      final result =
-          await c.api.post('/api/stickers/$endpoint', body, timeoutSeconds: 30);
-      if (!result.ok) throw LauncherApiException(result.error ?? '操作失败');
+      if (endpoint == 'category') {
+        await stickersOperations.category(
+            action: body['action'] as String,
+            label: body['label'] as String,
+            newLabel: body['newLabel'] as String?);
+      } else if (endpoint == 'import-presets') {
+        await stickersOperations.importPresets();
+      } else {
+        throw const LauncherApiException('不支持的表情操作');
+      }
       await _load(silent: true);
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
@@ -567,16 +633,8 @@ class _StickersPageState extends State<StickersPage> {
           });
         }
         if (!mounted || !_online || !_enabled) return;
-        final result = await c.api.post(
-          '/api/stickers/upload',
-          <String, dynamic>{'emotion': emotion, 'files': payload},
-          timeoutSeconds: 60,
-        );
-        if (!result.ok) throw LauncherApiException(result.error ?? '添加图片失败');
-        for (final row in (result.data['uploaded'] as List? ?? const [])
-            .whereType<Map<dynamic, dynamic>>()) {
-          added.add('${row['name']}');
-        }
+        added.addAll(await stickersOperations.uploadBatch(
+            emotion: emotion, files: payload));
       }
       if (!mounted) return;
       await _load(silent: true);
@@ -618,11 +676,9 @@ class _StickersPageState extends State<StickersPage> {
         !mounted) {
       return;
     }
-    await _mutate('delete', {
-      'emotion': entry.emotion,
-      'name': entry.id,
-      if (entry.hash.isNotEmpty) 'hash': entry.hash
-    });
+    await stickersOperations.deleteImage(
+        emotion: entry.emotion, name: entry.id, hash: entry.hash);
+    await _load(silent: true);
   }
 
   Future<void> _toggleEnabled(_Entry entry) async {
@@ -636,19 +692,11 @@ class _StickersPageState extends State<StickersPage> {
       ..['enabled'] = entry.metadata['enabled'] == false;
     try {
       setState(() => _busy = true);
-      final result = await c.api.post(
-        '/api/stickers/meaning',
-        <String, dynamic>{
-          'emotion': entry.emotion,
-          'name': id,
-          'hash': entry.hash,
-          'metadata': metadata,
-        },
-        timeoutSeconds: 30,
-      );
-      if (!result.ok) {
-        throw LauncherApiException(result.error ?? '更改启停状态失败');
-      }
+      await stickersOperations.saveMeaning(
+          emotion: entry.emotion,
+          name: id,
+          hash: entry.hash,
+          metadata: metadata);
       await _load(silent: true);
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
@@ -695,21 +743,17 @@ class _StickersPageState extends State<StickersPage> {
       }.toList(growable: false);
       metadata['source'] = 'manual';
       try {
-        final result = await c.api.post(
-          '/api/stickers/meaning',
-          <String, dynamic>{
+        final result = await stickersOperations.saveMeaningBatch([
+          {
             'emotion': entry.emotion,
             'name': '${entry.item['id'] ?? entry.item['name'] ?? ''}',
             'hash': entry.hash,
             'metadata': metadata,
-          },
-          timeoutSeconds: 30,
-        );
-        if (result.ok) {
-          saved++;
-        } else {
-          failures.add('${entry.item['name'] ?? entry.id}：${result.error}');
-        }
+            'failureLabel': entry.item['name'] ?? entry.id,
+          }
+        ]);
+        saved += result['saved'] as int;
+        failures.addAll((result['failures'] as List).cast<String>());
       } catch (error) {
         failures.add('${entry.item['name'] ?? entry.id}：$error');
       }
@@ -807,24 +851,17 @@ class _StickersPageState extends State<StickersPage> {
         failures.add('$hash：缺少画面或含义');
         continue;
       }
-      try {
-        final result = await c.api.post(
-            '/api/stickers/meaning',
-            {
-              'emotion': entry.emotion,
-              'name': entry.id,
-              'hash': entry.hash,
-              'metadata': metadata,
-            },
-            timeoutSeconds: 30);
-        if (result.ok) {
-          imported++;
-        } else {
-          failures.add('$hash：${result.error}');
+      final result = await stickersOperations.saveMeaningBatch([
+        {
+          'emotion': entry.emotion,
+          'name': entry.id,
+          'hash': entry.hash,
+          'metadata': metadata,
+          'failureLabel': hash,
         }
-      } catch (error) {
-        failures.add('$hash：$error');
-      }
+      ]);
+      imported += result['saved'] as int;
+      failures.addAll((result['failures'] as List).cast<String>());
     }
     await _load(silent: true);
     if (!mounted) return;

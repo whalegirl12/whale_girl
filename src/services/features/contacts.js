@@ -4,8 +4,9 @@
  * 通讯录能力。数据来自桥接推送的联系人缓存，只读。
  *
  * search / list 的区别是历史包袱：search 的 type 是启动器选择器用的
- * all/friend/group（friend 实际回退成 all），不能动；list 用接口真实的
- * all/user/group，并支持分页，插件按后者取全量更清楚。
+ * all/friend/group，friend 实际回退成 all；但模型工具按接口真实值传
+ * user，早先没把 user 放进白名单会让「只查用户」静默返回群聊。list 用
+ * all/user/group 并支持分页，插件按后者取全量更清楚。
  */
 
 const { error, text, oneOf } = require('./helpers');
@@ -31,8 +32,10 @@ function create(runtime) {
 
   return {
     'contacts.search@1': input => {
+      // friend 是选择器历史别名，统一折成 all；user/group 原样交给缓存过滤。
+      const type = oneOf(input.type, ['all', 'friend', 'user', 'group'], 'all');
       const payload = runtime.contacts.payload({
-        q: text(input.q, 80), type: oneOf(input.type, ['all', 'friend', 'group'], 'all'),
+        q: text(input.q, 80), type: type === 'friend' ? 'all' : type,
       });
       return { ...payload, items: payload.items.map(publicContact) };
     },

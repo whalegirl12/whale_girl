@@ -148,7 +148,7 @@ class ConfigSnapshotTests(unittest.TestCase):
             CONFIG_SNAPSHOT=self.parser.runtime_snapshot(config), CURRENT_CONFIG=config,
             resolve_voice_config=Mock(side_effect=load_pure_module('voice').resolve_voice_config), set_system_senders=Mock(),
             bridge_log=SimpleNamespace(set_level=Mock()), ROOT='fixture-root',
-            log=Mock(), restart_for_config_change=Mock())
+            os=os, log=Mock(), restart_for_config_change=Mock())
         load_function('bridge/engine.py', 'voice_runtime', scope)
         load_function('bridge/engine.py', '_publish_runtime_config', scope)
         load_function('bridge/engine.py', 'reload_config', scope)
@@ -165,6 +165,15 @@ class ConfigSnapshotTests(unittest.TestCase):
         self.assertEqual({key: scope[key] for key in expected}, expected)
         scope['open'].assert_not_called()
 
+    def test_runtime_publish_applies_bg_timing_for_media_before_any_text_send(self):
+        config = {'wechat': {'bgSend': {'timing': {'unhide': 0.7}}}}
+        scope = self.scope(config)
+        sender = Mock()
+        with patch.dict(sys.modules, {'bg_sender': sender}):
+            scope['_publish_runtime_config'](config, self.parser.runtime_snapshot(config))
+        sender.configure.assert_called_once_with(
+            scope['BG_SEND'], state_file=os.path.join('fixture-root', 'data', 'wechat-encoding.json'))
+
     def test_deleted_hot_fields_return_to_defaults(self):
         before = {'wechat': {'staleAfterSec': 7, 'goodnightText': 'fixture-custom'},
                   'voice': {'model': 'fixture-model', 'enabled': False},
@@ -176,15 +185,15 @@ class ConfigSnapshotTests(unittest.TestCase):
         self.assertTrue(scope['VOICE_ENABLED'])
         self.assertEqual(scope['MASTER_WXID'], '')
 
-    def test_moments_publish_switch_overrides_and_restores_text_send_mode(self):
+    def test_moments_publish_does_not_disable_background_send(self):
         config = {'wechat': {'bgSend': {'enabled': True, 'fallbackToForeground': False}}}
         scope = self.scope(config)
         self.assertTrue(scope['BACKGROUND_SEND'])
         for enabled in (True, False, True, False):
             updated = dict(config, moments={'publishFeatureEnabled': enabled, 'publishEnabled': False})
             self.assertTrue(scope['reload_config'](config=updated))
-            self.assertIs(scope['MOMENTS_FORCE_FOREGROUND'], enabled)
-            self.assertIs(scope['BACKGROUND_SEND'], not enabled)
+            self.assertFalse(scope['MOMENTS_FORCE_FOREGROUND'])
+            self.assertTrue(scope['BACKGROUND_SEND'])
             self.assertTrue(scope['BG_SEND']['enabled'])
             self.assertFalse(scope['BG_SEND']['fallback'])
         scope['restart_for_config_change'].assert_not_called()

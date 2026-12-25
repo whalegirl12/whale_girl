@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "tasks": [
     { "id": "environment", "commands": [["{node}", "--version"], ["{python}", "-B", "-c", "import sys; print(sys.version)"]] },
-    { "id": "actionlint", "commands": [["{actionlint}", "-ignore", "input \"archive\" is not defined", ".github/workflows/build.yml", ".github/workflows/installer.yml", ".github/workflows/release-all.yml", ".github/workflows/tests.yml"]] },
+    { "id": "actionlint", "commands": [["{actionlint}", "-ignore", "input \"archive\" is not defined", ".github/workflows/build.yml", ".github/workflows/ffmpeg.yml", ".github/workflows/installer.yml", ".github/workflows/release-all.yml", ".github/workflows/tests.yml"]] },
     { "id": "layers", "commands": [["{node}", "scripts/check-layers.js"]] },
     { "id": "release-check", "commands": [["{node}", "scripts/release-check.js"]] },
     { "id": "privacy", "commands": [["{node}", "scripts/privacy-scan.js", "--strict", "."]] },

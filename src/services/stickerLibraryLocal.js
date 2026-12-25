@@ -1,5 +1,18 @@
 'use strict';
 
+/**
+ * 表情包库存离线读取 CLI（兼容入口，不是死代码）。
+ *
+ * 历史 WPF 启动器 `launcher/StickerLibrary.cs:26` 仍通过子进程执行
+ *   node src/services/stickerLibraryLocal.js <action> <category>
+ * 并把 stdout 整个当 JSON 解析。Flutter 启动器已改用
+ * `launcher_flutter/scripts/local-stickers.cjs` 直读 adapters，但旧启动器仍在服役，
+ * 所以保留本文件、参数顺序与单行 JSON 输出；不要往 stdout 打日志，也不要删除。
+ * 动作：inventory（默认，列出库存）、open（解析某个分类目录）；失败时 stdout 回
+ * `{ok:false,error}` 且退出码为 1。根目录默认仓库根；仅测试夹具可用
+ * WHALE_STICKER_LIBRARY_ROOT 指向临时目录（WPF 启动器不设置它）。
+ */
+
 const fs = require('node:fs');
 const path = require('node:path');
 const stickers = require('../adapters/stickers');
@@ -45,8 +58,11 @@ function run(root, action, key) {
 }
 
 if (require.main === module) {
+  const root = process.env.WHALE_STICKER_LIBRARY_ROOT
+    ? path.resolve(process.env.WHALE_STICKER_LIBRARY_ROOT)
+    : path.resolve(__dirname, '../..');
   try {
-    process.stdout.write(JSON.stringify(run(path.resolve(__dirname, '../..'), process.argv[2], process.argv[3])));
+    process.stdout.write(JSON.stringify(run(root, process.argv[2], process.argv[3])));
   } catch (err) {
     process.stdout.write(JSON.stringify({ ok: false, error: err.message }));
     process.exitCode = 1;

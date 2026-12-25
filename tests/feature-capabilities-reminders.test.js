@@ -120,7 +120,7 @@ function diaryService() {
 function digestService() {
   const calls = [];
   const service = {
-    status: () => ({ status: 'running', message: '正在整理…', range: 'today', text: '', stats: null }),
+    status: () => ({ status: 'running', message: '正在整理…', range: 'today', generatedAt: 0, text: '', stats: null, modelReady: false }),
     generate: range => { calls.push(['generate', range]); return Promise.resolve('done'); },
   };
   return { service, calls };
@@ -293,7 +293,7 @@ test('汇总状态：返回完整服务状态快照', () => {
   const { service } = digestService();
   const handlers = createFeatureCapabilities({ digest: service });
   assert.deepEqual(handlers['digest.status@1']({}), {
-    status: { status: 'running', message: '正在整理…', range: 'today', text: '', stats: null },
+    status: { status: 'running', message: '正在整理…', range: 'today', generatedAt: 0, text: '', stats: null, modelReady: false },
   });
 });
 
@@ -324,6 +324,47 @@ test('路由 /api/reminders：列表体字段不变，规则来自能力', async
     items: [{ id: 'r1', wxid: 'wxid_a', text: '开会', dueAt: 1, status: 'pending' }],
     rules: { enabled: true, maxPerDay: 5, quietAfterMinutes: 30, sentToday: 2 },
   });
+});
+
+test('路由 /api/reminders/create：转发到提醒能力并只返回主题可用结果', async () => {
+  const invoked = [];
+  const runtime = {
+    reminders: reminderService(),
+    capabilities: { invokeHost: async (name, input) => {
+      invoked.push({ name, input });
+      return { id: 'r-created', dueAt: 123456, status: 'pending', secret: 'must-not-leak' };
+    } },
+    logger: { info() {} },
+  };
+  const { handler } = reminderRoute(runtime);
+  const req = localReq('POST', '/api/reminders/create');
+  const res = captureRes();
+  const pending = handler(runtime, req, res, {
+    pathname: '/api/reminders/create', method: 'POST',
+    url: new URL('http://x/api/reminders/create'),
+  });
+  withBody(req, { chatId: 'peer', text: '开会', at: 123456, chatType: 'group' }).emit();
+  await pending;
+  assert.deepEqual(invoked, [{ name: 'reminders.create@1', input: {
+    chatId: 'peer', text: '开会', at: 123456, chatType: 'group',
+  } }]);
+  assert.deepEqual(res.body, { ok: true, item: {
+    id: 'r-created', dueAt: 123456, status: 'pending',
+  } });
+});
+
+test('路由 /api/reminders/create：非本机请求不能触发提醒能力', async () => {
+  let invoked = false;
+  const runtime = { reminders: reminderService(), capabilities: {
+    invokeHost() { invoked = true; },
+  } };
+  const { handler } = reminderRoute(runtime);
+  const req = localReq('POST', '/api/reminders/create');
+  req.socket.remoteAddress = '192.0.2.1';
+  const res = captureRes();
+  await handler(runtime, req, res, { pathname: '/api/reminders/create', method: 'POST' });
+  assert.equal(res.statusCode, 403);
+  assert.equal(invoked, false);
 });
 
 test('路由 /api/reminders/due：响应仍带 items/nextDueAt/now，且先过桥接 token', async () => {
@@ -536,7 +577,7 @@ test('路由 /api/digest/generate：范围清洗后触发后台生成，202 带�
       invokeHost: async (name, input) => {
         invoked.push({ name, input });
         if (name === 'digest.generate@1') return { status: 'done' };
-        return { status: { status: 'running', message: '正在整理…', range: 'today', text: '', stats: null } };
+        return { status: { status: 'running', message: '正在整理…', range: 'today', generatedAt: 0, text: '', stats: null, modelReady: false } };
       },
     },
   };
@@ -548,7 +589,7 @@ test('路由 /api/digest/generate：范围清洗后触发后台生成，202 带�
   await pending;
   assert.deepEqual(invoked, [{ name: 'digest.generate@1', input: { range: 'today' } }, { name: 'digest.status@1', input: {} }]);
   assert.equal(res.statusCode, 202);
-  assert.deepEqual(res.body, { ok: true, status: 'running', message: '正在整理…', range: 'today', text: '', stats: null });
+  assert.deepEqual(res.body, { ok: true, status: 'running', message: '正在整理…', range: 'today', generatedAt: 0, text: '', stats: null, modelReady: false });
   assert.equal(calls.length, 0, '生产路径不应直接调 digest.generate');
 });
 
@@ -559,7 +600,7 @@ test('路由 /api/digest：没有能力分发器时仍用同一份 handler 读�
   const res = captureRes();
   await routes['/api/digest'](runtime, localReq('GET', '/api/digest'), res);
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.body, { ok: true, status: 'running', message: '正在整理…', range: 'today', text: '', stats: null });
+  assert.deepEqual(res.body, { ok: true, status: 'running', message: '正在整理…', range: 'today', generatedAt: 0, text: '', stats: null, modelReady: false });
 });
 
 /* ------------------------------ 端到端：真装配走 dispatcher ------------------------------ */

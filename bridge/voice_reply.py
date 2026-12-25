@@ -12,7 +12,6 @@ from contextlib import ExitStack, contextmanager
 
 _health_lock = threading.Lock()
 _health = {}  # Per installation, in memory only. Never stores text or credentials.
-TEST_SYNTH_LIMIT = 30
 
 def synth_timeout(config):
     try:
@@ -42,6 +41,8 @@ def _send_slot(lock, check):
         yield
     finally:
         lock.release()
+
+TEST_SYNTH_LIMIT = 30
 
 REQUEST = re.compile(r"(?:发|来|说|讲|回复)(?:给我|个|一条|一句|句|段|一段|条|一下|点|一段话|个回复|次|一)?\s*语音|用语音(?:回|说|讲)|语音(?:回我|回复|说一句)")
 NEGATIVE = re.compile(r"不要|别(?:再)?|不想|不用|不能|怎么|如何|他说|她说|有人说|关闭|取消|[\"“”‘’]")
@@ -119,8 +120,6 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
         return False
     with _health_lock:
         remaining = _health.get(root, (0, 0))[1] - time.monotonic()
-    if test_id is not None and not re.fullmatch(r"[a-f0-9]{32}", test_id):
-        raise ValueError("无效的语音测试编号")
     if remaining > 0 and test_id is None:
         report('synthesis', 'skipped', 'VOICE_PROVIDER_COOLDOWN')
         log("自动语音：接口连续异常，冷却中，回退文字；剩余 %.0fs" % remaining)
@@ -129,11 +128,9 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
         return False
     directory = os.path.join(root, "data", "voice-send-jobs")
     os.makedirs(directory, exist_ok=True)
+    if test_id is not None and not re.fullmatch(r"[a-f0-9]{32}", test_id):
+        raise ValueError("无效的语音测试编号")
     path = os.path.join(directory, (test_id or uuid.uuid4().hex) + ".json")
-    limit = synth_timeout(settings(root))
-    if test_id is not None:
-        limit = min(limit, TEST_SYNTH_LIMIT)
-    created = False
     process = None
     released = False
     synthesized = False
@@ -141,25 +138,25 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
     slots = ExitStack()
     try:
         with open(path, "x", encoding="utf-8") as f:
-            created = True
             job = {"Text": text, "Hwnd": int(hwnd)}
+            limit = synth_timeout(settings(root))
             if test_id is not None:
+                limit = min(limit, TEST_SYNTH_LIMIT)
                 job["SynthTimeoutSec"] = limit
             if isinstance(turn, dict) and isinstance(turn.get('instructions'), str):
                 job['Instructions'] = turn['instructions'][:8000]
             json.dump(job, f, ensure_ascii=False)
         worker = os.path.join(root, "bridge", "voice_worker.py")
-        process = subprocess.Popen([sys.executable, "-u", worker, path],
+        # voice_worker validates both the installed data root and the private job path.
+        process = subprocess.Popen([sys.executable, "-u", worker, root, path],
                                    cwd=root, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         deadline = time.monotonic() + limit
         while process.poll() is None and not os.path.exists(path + ".ready"):
             check_cancelled()
-            if time.monotonic() >= deadline:
+            if time.monotonic() > deadline:
                 raise TimeoutError("语音合成超时（%.0fs），尚未开始录音" % limit)
             time.sleep(0.1)
         if os.path.exists(path + ".ready") and process.poll() is None:
-            if time.monotonic() > deadline:
-                raise TimeoutError("语音合成超时（%.0fs），尚未开始录音" % limit)
             synthesized = True
             report('synthesis', 'ready', 'VOICE_AUDIO_READY')
             _health_update(root, False)
@@ -175,7 +172,9 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
                 report('resolve_target', 'failed', 'VOICE_TARGET_NOT_VERIFIED')
                 raise RuntimeError("无法确认目标账号或会话")
             check_cancelled()
-            if allow_foreground is not None:
+            if isinstance(chat, dict):
+                pass  # 后台 worker 不授予前台权限。
+            elif allow_foreground is not None:
                 allow_foreground(process.pid)
             else:
                 try:
@@ -184,7 +183,7 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
                 except (ImportError, AttributeError):
                     pass
             with open(path + ".go.tmp", "x", encoding="utf-8") as f:
-                json.dump({"Chat": chat}, f, ensure_ascii=False)
+                json.dump(chat if isinstance(chat, dict) else {"Chat": chat}, f, ensure_ascii=False)
             os.replace(path + ".go.tmp", path + ".go")
             released = True
             stage = "录音发送"
@@ -241,7 +240,7 @@ def deliver(root, text, hwnd, prepare, log, allow_foreground=None, cancelled=Non
             except Exception:
                 # Never forcibly kill a worker that might be holding recording keys.
                 pass
-        if created and (process is None or process.poll() is not None):
+        if process is None or process.poll() is not None:
             for suffix in ("", ".ready", ".go", ".go.tmp", ".result", ".cancel", ".claimed"):
                 try:
                     os.remove(path + suffix)

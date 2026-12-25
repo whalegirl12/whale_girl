@@ -5,7 +5,8 @@
 ;   2. 仅 data\ 授予普通用户修改权限，程序文件保持管理员保护；
 ;   3. runtime\wheelhouse 只是构建缓存，不进包（省 117MB）；
 ;   4. 安装目录仅保留运行所需文件，包括内核与离线记忆转换工具；
-;   5. 运行环境全在包里：runtime\node.exe、runtime\python\（CPython 3.12 + 依赖）。
+;   5. 运行环境全在包里：runtime\node.exe、runtime\python\（CPython 3.12 + 依赖）、
+;      runtime\ffmpeg\bin\ffmpeg.exe（FFmpeg 9.1）。
 ;      语音适配器由包内 Python + WinRT 实现，不再安装 .NET 桌面运行时。
 ;      Flutter DLL 放在 EXE 同级，Flutter 资源放在 launcher_runtime\；
 ;      用户配置、主题和插件仍只在 data\。
@@ -20,6 +21,9 @@
 #endif
 #define AppExe "WhaleLauncher.exe"
 #define SrcDir ".."
+#ifndef DocsDir
+  #error 先运行 scripts/package-payload.js stage windows，再通过 --define=DocsDir 指定暂存目录中的 docs
+#endif
 
 [Setup]
 AppId={{7C1E2A54-9B3D-4E88-9A21-5D6F0C4B1A77}
@@ -151,6 +155,8 @@ Name: "{app}\data"; Permissions: users-modify
 ; 覆盖安装前先清掉「只有旧版本才有」的东西。Inno 在装文件之前统一处理这一段。
 ; 绝不能在这里放用户数据或运行期库：删不掉（进程占用）会让整次安装失败。
 [InstallDelete]
+; docs/ 是安装器管理的帮助文档，升级时先移除旧版整目录，避免旧的开发文档残留；用户数据只存 data\。
+Type: filesandordirs; Name: "{app}\docs"
 ; Flutter 测试包曾把引擎资源写进 data\，与用户数据混放。只清这三个已确认的运行时文件，
 ; 不得整目录删除 data\。
 Type: filesandordirs; Name: "{app}\data\flutter_assets"
@@ -169,6 +175,17 @@ Type: files; Name: "{app}\src\http\static.js"
 Type: files; Name: "{app}\src\adapters\bilibili.js"
 ; 虚拟声卡安装包从 runtime\vb-cable 挪到安装目录根部
 Type: filesandordirs; Name: "{app}\runtime\vb-cable"
+#ifndef Slim
+; 完整包将重新写入 cv2 兼容层。旧的二进制扩展和 winsdk 会干扰导入。
+Type: filesandordirs; Name: "{app}\runtime\python\Lib\site-packages\cv2"
+Type: filesandordirs; Name: "{app}\runtime\python\Lib\site-packages\opencv_python-5.0.0.93.dist-info"
+Type: filesandordirs; Name: "{app}\runtime\python\Lib\site-packages\winsdk"
+Type: filesandordirs; Name: "{app}\runtime\python\Lib\site-packages\winsdk-1.0.0b10.dist-info"
+#endif
+; FFmpeg 从 imageio-ffmpeg wheel 改为 runtime\ffmpeg\bin\ffmpeg.exe。
+; 先删已知目录，ssPostInstall 再按通配清掉其他历史版本的 dist-info。
+Type: filesandordirs; Name: "{app}\runtime\python\Lib\site-packages\imageio_ffmpeg"
+Type: filesandordirs; Name: "{app}\runtime\python\Lib\site-packages\imageio_ffmpeg-0.8.1.dist-info"
 ; 旧测试版把 Key 放在独立的第 3 步，新版在第 2 步显示 Key。
 Type: files; Name: "{app}\手机远程控制\3 - 显示配对 Key.cmd"
 
@@ -187,6 +204,7 @@ Source: "..\launcher_flutter\build\windows\x64\runner\Release\*.dll"; DestDir: "
 Source: "..\launcher_flutter\build\windows\x64\runner\Release\launcher_runtime\*"; DestDir: "{app}\launcher_runtime"; \
     Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\launcher_flutter\scripts\local-stickers.cjs"; DestDir: "{app}\launcher_flutter\scripts"; Flags: ignoreversion
+Source: "..\launcher_flutter\scripts\diagnostic-report.cjs"; DestDir: "{app}\launcher_flutter\scripts"; Flags: ignoreversion
 Source: "..\server.js"; DestDir: "{app}"; Flags: ignoreversion; Attribs: hidden
 ; 诊断页入口会继续调用 uia-diag.py，两个脚本必须一起安装。
 Source: "..\scripts\tools\uia-check.py"; DestDir: "{app}\scripts\tools"; Flags: ignoreversion
@@ -198,10 +216,10 @@ Source: "..\scripts\migrate\archive.js"; DestDir: "{app}\scripts\migrate"; Flags
 Source: "..\scripts\migrate\upgrade-maintenance.js"; DestDir: "{app}\scripts\migrate"; Flags: ignoreversion
 Source: "..\package.json"; DestDir: "{app}"; Flags: ignoreversion; Attribs: hidden
 Source: "..\config\config.example.json"; DestDir: "{app}\config"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}\docs"; DestName: "LICENSE"; Flags: ignoreversion
-Source: "..\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 只收录独立暂存目录中的文档白名单，不递归复制仓库 docs。
+Source: "{#DocsDir}\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\src\*"; DestDir: "{app}\src"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc"
-Source: "..\bridge\*"; DestDir: "{app}\bridge"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc"
+Source: "..\bridge\*"; DestDir: "{app}\bridge"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "__pycache__\*,*.pyc,*.md"
 Source: "..\assets\personas\*"; DestDir: "{app}\assets\personas"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "persona-fight.json,persona-tieba.json"
       Source: "..\assets\*.txt"; DestDir: "{app}\assets"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\assets\stickers\*"; DestDir: "{app}\assets\stickers"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -211,6 +229,8 @@ Source: "..\tools\remote-console\3 - 一键复制手机访问地址.cmd"; DestDi
 Source: "..\tools\remote-console\windows-setup.ps1"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
 Source: "..\tools\remote-console\server.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
 Source: "..\tools\remote-console\launcher-control.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\desktop-proxy.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
+Source: "..\tools\remote-console\linux-adapter.js"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
 Source: "..\tools\remote-console\README.md"; DestDir: "{app}\手机远程控制"; Flags: ignoreversion
 Source: "..\tools\remote-console\public\*"; DestDir: "{app}\手机远程控制\public"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; runtime：内置 node.exe + CPython；wheelhouse 是构建缓存，旧的 dotnet/ 不进包
@@ -398,10 +418,12 @@ begin
   try
     Result := FileExists(Dir + 'python\Lib\site-packages\wechatauto\__init__.py') and
       FileExists(Dir + 'manifest.json') and
+      FileExists(Dir + 'ffmpeg\bin\ffmpeg.exe') and
       (CompareText(GetSHA256OfFile(Dir + 'runtime-id.txt'), '{#GetSHA256OfFile("..\runtime\runtime-id.txt")}') = 0) and
       (CompareText(GetSHA256OfFile(Dir + 'node.exe'), '{#GetSHA256OfFile("..\runtime\node.exe")}') = 0) and
       (CompareText(GetSHA256OfFile(Dir + 'python\python.exe'), '{#GetSHA256OfFile("..\runtime\python\python.exe")}') = 0) and
-      (CompareText(GetSHA256OfFile(Dir + 'python\python312.zip'), '{#GetSHA256OfFile("..\runtime\python\python312.zip")}') = 0);
+      (CompareText(GetSHA256OfFile(Dir + 'python\python312.zip'), '{#GetSHA256OfFile("..\runtime\python\python312.zip")}') = 0) and
+      (CompareText(GetSHA256OfFile(Dir + 'ffmpeg\bin\ffmpeg.exe'), '{#GetSHA256OfFile("..\runtime\ffmpeg\bin\ffmpeg.exe")}') = 0);
   except
     Result := False;
   end;
@@ -442,6 +464,22 @@ begin
               '请手动退出鲸鲸（任务管理器结束 WhaleLauncher.exe）后重试。';
 end;
 
+procedure RemoveLegacyImageioFFmpeg();
+var
+  SitePackages: String;
+  FindRec: TFindRec;
+begin
+  SitePackages := ExpandConstant('{app}\runtime\python\Lib\site-packages\');
+  DelTree(SitePackages + 'imageio_ffmpeg', True, True, True);
+  if FindFirst(SitePackages + 'imageio_ffmpeg-*.dist-info', FindRec) then
+  begin
+    repeat
+      DelTree(SitePackages + FindRec.Name, True, True, True);
+    until not FindNext(FindRec);
+    FindClose(FindRec);
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   Log('CurStepChanged 触发，CurStep=' + IntToStr(Ord(CurStep)));
@@ -462,6 +500,7 @@ begin
     DelTree(ExpandConstant('{app}\runtime\dotnet'), True, True, True);
 
     { 安装标记：启动器只读它来区分“安装目录”和源码 checkout，不据此判断版本。 }
+    RemoveLegacyImageioFFmpeg();
     if not SaveStringToFile(ExpandConstant('{app}\.whale-installed.json'),
       '{"schemaVersion":1,"installer":"whale-girl"}', False) then
       Log('写入 .whale-installed.json 失败');

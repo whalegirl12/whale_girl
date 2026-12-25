@@ -189,13 +189,14 @@ test('independent themes never enter the numeric plugin runtime', () => {
   }), {appVersion: '4.5.0'}).runtime, 'wasm-restricted');
 });
 
-test('independent themes start with the 4.4.3 Flutter launcher line', () => {
+test('independent themes require the Schema 1 registry minimum', () => {
   const theme = (minAppVersion) => Buffer.from(JSON.stringify({
     format: registry.format, kind: 'theme', id: 'theme-version', name: '主题', author: '测试',
     version: '1.0.0', minAppVersion, description: '主题', entry: 'theme.json', runtime: 'theme-runtime',
   }));
-  assert.equal(validateThemeManifest(theme('4.4.3'), { appVersion: '4.4.3' }).kind, 'theme');
-  assert.throws(() => validateThemeManifest(theme('4.4.2'), { appVersion: '4.5.2' }),
+  assert.equal(registry.themes.minAppVersion, '4.5.0');
+  assert.equal(validateThemeManifest(theme('4.5.0'), { appVersion: '4.9.0' }).kind, 'theme');
+  assert.throws(() => validateThemeManifest(theme('4.4.3'), { appVersion: '4.9.0' }),
     /manifest_theme_version_invalid/);
 });
 

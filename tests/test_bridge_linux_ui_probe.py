@@ -48,3 +48,7 @@ class UiProbeTests(unittest.TestCase):
         result = probe('login-status', None, os.environ)
         self.assertEqual(result['status'], 'unavailable')
         self.assertFalse(result['automaticSend'])
+
+    def test_notice_probe_is_unavailable_when_session_is_stopped(self):
+        result = probe('update-notice', None, os.environ)
+        self.assertEqual(result, {'status': 'unavailable', 'dismissed': False})

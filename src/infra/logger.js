@@ -85,14 +85,44 @@ function callerSite() {
 function createLogger({ level = 'info', fileLevel = 'debug', file = null, tag = '' } = {}) {
   let stream = null;
   let lastRotateCheck = 0;
+  let closed = false;
+  let closePromise = null;
+  const records = [];
+  const openErrors = [];
+
+  function endRecord(record) {
+    if (record.ended) return;
+    record.ended = true;
+    try { record.stream.end(); } catch (err) { record.fail(err); }
+  }
 
   function openStream() {
-    if (!file) return;
+    if (!file || closed) return;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      stream = fs.createWriteStream(file, { flags: 'a' });
-      stream.on('error', () => { stream = null; });
-    } catch {
+      const target = fs.createWriteStream(file, { flags: 'a' });
+      const record = { stream: target, ended: false, finished: false, closed: false, error: null };
+      let settle;
+      record.done = new Promise(resolve => { settle = resolve; });
+      record.fail = err => {
+        record.error ||= err;
+        if (stream === target) stream = null;
+        settle();
+      };
+      target.on('finish', () => {
+        record.finished = true;
+        if (target._writableState?.emitClose === false || target.autoClose === false) settle();
+      });
+      target.on('close', () => {
+        record.closed = true;
+        if (!record.finished && !record.error) record.error = new Error('Logger stream closed before finish');
+        settle();
+      });
+      target.on('error', record.fail);
+      records.push(record);
+      stream = target;
+    } catch (err) {
+      openErrors.push(err);
       stream = null;
     }
   }
@@ -108,7 +138,7 @@ function createLogger({ level = 'info', fileLevel = 'debug', file = null, tag = 
     lastRotateCheck = now;
     try {
       if (fs.statSync(file).size <= MAX_FILE_BYTES) return;
-      stream.end();
+      endRecord(records.find(record => record.stream === stream));
       try { fs.rmSync(file + '.1', { force: true }); } catch { /* 没有就算了 */ }
       try { fs.renameSync(file, file + '.1'); } catch { /* 被占用就继续追加 */ }
       openStream();
@@ -118,7 +148,7 @@ function createLogger({ level = 'info', fileLevel = 'debug', file = null, tag = 
   function emit(lv, args, tagName) {
     const n = LEVELS[lv] ?? 0;
     const toConsole = n >= threshold;
-    const toFile = !!stream && n >= fileThreshold;
+    const toFile = !closed && !!stream && n >= fileThreshold;
     if (!toConsole && !toFile) return;
 
     const ts = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date());
@@ -165,7 +195,16 @@ function createLogger({ level = 'info', fileLevel = 'debug', file = null, tag = 
       level,
       fileLevel,
       close() {
-        if (stream) { stream.end(); stream = null; }
+        if (closePromise) return closePromise;
+        closed = true;
+        for (const record of records) endRecord(record);
+        stream = null;
+        closePromise = Promise.all(records.map(record => record.done)).then(() => {
+          const errors = [...openErrors, ...records.map(record => record.error).filter(Boolean)];
+          if (errors.length) throw new AggregateError(errors, 'Logger flush failed');
+        });
+        closePromise.catch(() => {}); // 旧同步调用仍发起关闭，等待者可观察 flush 失败。
+        return closePromise;
       },
     };
   }

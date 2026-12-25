@@ -14,8 +14,18 @@ const { hostCall } = require('../../services/features/hostCall');
 const { errorMessage } = require('../../infra/errors');
 const { json, readBody } = require('../util');
 const { describeError } = require('../../infra/errors');
+const { isLoopbackRequest } = require('../security');
 
 module.exports = function register(router) {
+  // 回环只能说明请求来自本机，不能证明是桥接进程；会消耗模型或写入会话的两条 care 接口
+  // 和 group-idle 一样还要核对桥接 token，避免同机其它程序替用户触发主动搭话或伪造记录。
+  // 只读的 /api/care/due 例外：启动器状态页（launcher_flutter/lib/ui/pages/status_page.dart:76）
+  // 直接以本机会话读取它，不持有桥接 token；它和 /api/status 同级，只靠全局回环闸。
+  const bridgeIdentityOk = (runtime, req, body) => {
+    const gateway = runtime.gateways?.get('wechat');
+    return isLoopbackRequest(req) && Boolean(gateway?.verifyToken(req, body));
+  };
+
   // Independent group-silence scheduler; legacy private care remains unchanged.
   router.post('/api/wechat/group-idle/prepare', async (runtime, req, res) => {
     const body = await readBody(req);
@@ -44,7 +54,7 @@ module.exports = function register(router) {
     }
   });
 
-  // 桥接定时来问「现在该发吗、发给谁」
+  // 桥接定时来问「现在该发吗、发给谁」；启动器状态页也只读这一条（仅回环，不要求桥接 token）
   router.get('/api/care/due', async (runtime, req, res, info) => {
     const q = info.url;
     const last = Number(q.searchParams.get('last') || 0);
@@ -78,6 +88,7 @@ module.exports = function register(router) {
 
   // 生成那句关心的话（带最近聊天上下文，避免每次同一句）
   router.get('/api/care', async (runtime, req, res, info) => {
+    if (!bridgeIdentityOk(runtime, req, null)) return json(res, 403, { ok: false, error: '桥接 token 不正确' });
     try {
       const out = await careForChat(runtime, info.url.searchParams.get('chat') || '');
       runtime.logger?.debug?.(`[care] generate mock=${Boolean(out.mock)} fallback=${Boolean(out.fallback)} len=${String(out.text || '').length}`);
@@ -88,9 +99,13 @@ module.exports = function register(router) {
     }
   });
 
+  // 本机管理豁免（M-12）：主动搭话是桥接在消息已经发出后回报的既成事实，必须同步记入
+  // 对应会话上下文；插件能力目录没有「写 assistant 会话消息」这一项，也不该开放给插件。
+  // 所以这里有意直写 runtime.store，边界只靠回环 + 桥接 token + 参数校验 + msgId 去重；
+  // 见 docs/统一调度规范.md「本机管理路由的直调豁免清单」。
   router.post('/api/care/sent', async (runtime, req, res) => {
     const body = await readBody(req);
-    if (!runtime.gateways.get('wechat')?.verifyToken(req, body))
+    if (!bridgeIdentityOk(runtime, req, body))
       return json(res, 403, { ok: false, error: '桥接 token 不正确' });
     const chat = String(body?.chat || '').trim();
     const text = String(body?.text || '').trim();

@@ -46,8 +46,7 @@ test('主人在群里也不能绕过魔咒改配置', async () => {
   const { bot, config, cleanup } = makeBot();
   const before = config.chat.historyTurns;
   const r = await bot.decide(master('上下文 20'));
-  assert.equal(r.commandType, 'admin_hint');
-  assert.match(r.text, /管理员魔咒/);
+  assert.notEqual(r.commandType, 'admin_hint', '群聊不进入管理员提示通道');
   assert.equal(config.chat.historyTurns, before);
   cleanup();
 });

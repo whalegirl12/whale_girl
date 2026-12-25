@@ -57,6 +57,9 @@ class UnifiedCapabilityDispatcher {
     this.maxHostTotalConcurrent = maxHostTotalConcurrent;
     // 全局并发是「所有宿主能力正在执行的名额之和」；宿主的关闭闸门与关闭后拒绝也在这里。
     this.hostActiveTotal = 0;
+    this.hostDrainWaiters = new Set();
+    this.providerActive = 0;
+    this.providerDrainWaiters = new Set();
     this.hostGlobalRefused = 0;
     this.hostGlobal = { refused: 0, refusedByReason: {} };
     this.hostStatsData = new Map();
@@ -109,7 +112,20 @@ class UnifiedCapabilityDispatcher {
     return output;
   }
 
-  async invoke(name, input, {
+  async invoke(name, input, options = {}) {
+    if (this.closed) throw failure('capability_shutdown');
+    this.providerActive++;
+    try { return await this.invokeAdmitted(name, input, options); }
+    finally {
+      this.providerActive--;
+      if (this.providerActive === 0) {
+        for (const resolve of this.providerDrainWaiters) resolve();
+        this.providerDrainWaiters.clear();
+      }
+    }
+  }
+
+  async invokeAdmitted(name, input, {
     scope = 'all', pluginId, signal, deadline, builtin, preflight, fallbackOnOwnerConflict = false,
     key = '', chatId = '',
   } = {}) {
@@ -376,6 +392,20 @@ class UnifiedCapabilityDispatcher {
     }
   }
 
+  async closeAndDrain() {
+    this.close();
+    const waits = [];
+    if (this.hostActiveTotal !== 0) waits.push(new Promise(resolve => this.hostDrainWaiters.add(resolve)));
+    if (this.providerActive !== 0) waits.push(new Promise(resolve => this.providerDrainWaiters.add(resolve)));
+    await Promise.all(waits);
+  }
+
+  notifyHostDrained() {
+    if (this.hostActiveTotal !== 0) return;
+    for (const resolve of this.hostDrainWaiters) resolve();
+    this.hostDrainWaiters.clear();
+  }
+
   // 队列满的 debug 日志只带能力名与计数：不记录输入、插件或会话信息。
   // 嵌套目标池满与全局额度拒绝分别带 phase=nested / phase=global，便于区分。
   logHostQueueFull(pool, phase = null) {
@@ -528,6 +558,7 @@ class UnifiedCapabilityDispatcher {
       }
       pool.active--;
       this.hostActiveTotal--;
+      this.notifyHostDrained();
     };
   }
 

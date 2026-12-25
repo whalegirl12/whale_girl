@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
+import 'launcher_update_policy.dart';
 import 'remote_feed.dart';
 
 class ReleasePackage {
@@ -31,6 +32,32 @@ class ReleasePackage {
   }
 }
 
+/// 一次更新检查的结论：既包含可选的新版本，也包含清单要求的阻断级别。
+class LauncherUpdateDecision {
+  const LauncherUpdateDecision({
+    required this.policy,
+    required this.current,
+    this.release,
+    this.warning = '',
+    this.message = '',
+  });
+  final LauncherUpdatePolicy policy;
+  final String current;
+  final LauncherUpdate? release;
+
+  /// 只对本清单版本生效的 `update_warning`（已 trim，可能为空）。
+  final String warning;
+  final String message;
+
+  bool get hasUpdate =>
+      release != null && policy != LauncherUpdatePolicy.none;
+
+  /// force / kill 不可关闭，并且阻止内核与桥接启动。
+  bool get blocking =>
+      policy == LauncherUpdatePolicy.force ||
+      policy == LauncherUpdatePolicy.kill;
+}
+
 class LauncherUpdate {
   const LauncherUpdate(this.version, this.epoch, this.notes,
       [this.details = '',
@@ -38,7 +65,8 @@ class LauncherUpdate {
       this.runtimeId = '',
       this.platform = 'windows',
       this.asset = '',
-      this.packages = const {}]);
+      this.packages = const {},
+      this.policySpec = const UpdatePolicySpec()]);
   final Map<String, ReleasePackage> packages;
   Future<bool> preferSlim(String root) async {
     if (!packages.containsKey('slim')) return false;
@@ -74,6 +102,8 @@ class LauncherUpdate {
   final int epoch;
   final String notes;
   final int manifestVersion;
+  final UpdatePolicySpec policySpec;
+  String get message => policySpec.message;
   static const releases = 'https://github.com/whalegirl12/whale_girl/releases';
   static const _sources = [
     '$releases/latest/download/release-manifest.json',
@@ -109,7 +139,8 @@ class LauncherUpdate {
         data['runtime_id'] is String ? data['runtime_id'] as String : '',
         'windows',
         'whale-girl-$version-setup.exe',
-        ReleasePackage.read(data['packages'], 'whale-girl-$version-setup.exe'));
+        ReleasePackage.read(data['packages'], 'whale-girl-$version-setup.exe'),
+        UpdatePolicySpec.fromJson(data));
   }
 
   bool newerThan(String current, int localEpoch) {
@@ -123,6 +154,38 @@ class LauncherUpdate {
       if (remote[i] != local[i]) return remote[i] > local[i];
     }
     return false;
+  }
+
+  /// 结合本机版本与代次，按清单策略字段给出本次检查的结论。
+  /// 版本号不可读或没有更新时一律返回 none，不猜测、不拦人。
+  LauncherUpdateDecision evaluate(String current, int localEpoch,
+      {DateTime? now}) {
+    bool hasUpdate;
+    try {
+      hasUpdate = newerThan(current, localEpoch);
+    } on FormatException {
+      return LauncherUpdateDecision(
+          policy: LauncherUpdatePolicy.none, current: current);
+    }
+    if (!hasUpdate) {
+      return LauncherUpdateDecision(
+          policy: LauncherUpdatePolicy.none, current: current);
+    }
+    final result = evaluateUpdatePolicy(
+      current: current,
+      latest: version,
+      spec: policySpec,
+      now: now ?? DateTime.now().toUtc(),
+      localEpoch: localEpoch,
+      remoteEpoch: epoch,
+    );
+    return LauncherUpdateDecision(
+      policy: result.policy,
+      current: current,
+      release: result.policy == LauncherUpdatePolicy.none ? null : this,
+      warning: result.warning,
+      message: result.message,
+    );
   }
 
   // main 上的副本可能落后于 Releases，不能按两个来源的响应速度判定最新版。
@@ -185,7 +248,8 @@ class LauncherUpdate {
         '',
         platform,
         asset,
-        ReleasePackage.read(data['packages'], asset));
+        ReleasePackage.read(data['packages'], asset),
+        UpdatePolicySpec.fromJson(data));
   }
 
   static Future<LauncherUpdate?> _platformRelease() async {
@@ -245,13 +309,19 @@ class LauncherUpdate {
     }
   }
 
-  static Future<LauncherUpdate?> check(String root, String current) async {
+  static Future<LauncherUpdateDecision> check(String root, String current,
+      {DateTime? now}) async {
     final (manifest, metadata) = await (
       _load(),
       File(p.join(root, 'package.json')).readAsString(),
     ).wait;
-    if (manifest == null) return null;
-    final epoch = jsonDecode(metadata)['updateEpoch'] as int? ?? 0;
-    return manifest.newerThan(current, epoch) ? manifest : null;
+    if (manifest == null) {
+      return LauncherUpdateDecision(
+          policy: LauncherUpdatePolicy.none, current: current);
+    }
+    final decoded = jsonDecode(metadata);
+    final rawEpoch = decoded is Map ? decoded['updateEpoch'] : null;
+    final epoch = rawEpoch is int && rawEpoch > 0 ? rawEpoch : 0;
+    return manifest.evaluate(current, epoch, now: now);
   }
 }

@@ -89,7 +89,7 @@ const REGISTRY = [
     key: 'memoryV2',
     path: 'features.memoryV2',
     label: '记忆 v2（三层模型）',
-    desc: '三层记忆（短期原文 / 中期摘要事件 / 长期档案）+ 原文检索 + 共享池。启动时校验记忆目录格式，不匹配 v3 直接拒绝启动并提示跑迁移脚本；关闭时回到只有 recent + 事件卡的旧路径。',
+    desc: '三层记忆（短期原文 / 中期摘要事件 / 长期档案）+ 原文检索。启动时校验记忆目录格式，不匹配 v3 直接拒绝启动并提示跑迁移脚本；关闭时回到只有 recent + 事件卡的旧路径。',
     default: true,
     controllable: false,
     effect: 'restart',

@@ -26,6 +26,17 @@ def _cancel_test(root: str, stem: str) -> None:
         path.with_suffix(".cancel").write_text("cancelled", encoding="utf-8")
 
 
+def _test_message(result: dict) -> str:
+    status = result.get("Status")
+    if status == "confirmed":
+        return "已在文件传输助手中确认本次语音发送记录，请试听内容。"
+    if status == "failed":
+        return "测试发送失败：" + str(result.get("Error") or "请检查微信和桥接状态")
+    if status in ("sent_unconfirmed", "unconfirmed"):
+        return "测试录音和发送操作已完成，请到文件传输助手试听（尚未确认微信送达），不会自动重发。"
+    return "测试发送结果未确认，请检查文件传输助手；不会自动重发。" + str(result.get("Error") or "")
+
+
 def _test(root: str, progress=None) -> str:
     import psutil
 
@@ -64,13 +75,7 @@ def _test(root: str, progress=None) -> str:
             if result_file.exists():
                 complete = True
                 result = json.loads(result_file.read_text(encoding="utf-8-sig"))
-                status = result.get("Status")
-                error = result.get("Error", "")
-                if status == "sent_unconfirmed":
-                    return "测试录音和发送操作已完成，请到文件传输助手试听（尚未确认微信送达）"
-                if status == "uncertain":
-                    return "测试发送结果未确认，请检查文件传输助手；不会自动重发。" + str(error)
-                return "测试发送失败：" + str(error)
+                return _test_message(result)
             now = time.monotonic()
             for index in range(len(signals), stage, -1):
                 if signals[index - 1].exists():
@@ -117,10 +122,10 @@ def _test(root: str, progress=None) -> str:
 
 def _devices():
     try:
-        return voice_media.list_audio_devices()
-    except Exception:
+        return voice_media.list_audio_devices(), ""
+    except Exception as exc:
         # 设备不可用时仍可读取语音配置。真正启用前仍由 save_settings 校验声卡。
-        return []
+        return [], f"{type(exc).__name__}: {exc}"
 
 
 def _choices(rows):
@@ -131,7 +136,7 @@ def _phone_voice(root, request):
     action = request["action"]
     settings = voice_media.load_settings(root)
     if action == "voice-read":
-        devices = _devices()
+        devices, device_error = _devices()
         profiles = []
         for row in voice_media.provider_rows(root):
             pid = row["Id"]
@@ -140,20 +145,31 @@ def _phone_voice(root, request):
                 profile = row["defaults"]
             model = profile.get("Model") or row["defaults"]["Model"]
             voice = profile.get("Voice") or row["defaults"]["Voice"]
+            standard_voice = profile.get("StandardVoice")
+            clone_voice = profile.get("CloneVoice")
+            if pid == "volcengine":
+                if not standard_voice:
+                    standard_voice = voice if model == "standard" and voice else voice_media.VOLCENGINE_STANDARD_VOICE
+                if not clone_voice:
+                    clone_voice = voice if model == "clone" else ""
             profiles.append({
                 "id": pid, "label": row["Name"], "keyUrl": row["KeyUrl"], "hasKey": row["hasKey"],
                 "model": model, "voice": voice, "instructions": profile.get("Instructions", ""),
                 "models": _choices(voice_media.provider_choices(pid, [], model, False)),
                 "voices": _choices(voice_media.provider_choices(pid, [], voice, True, model)),
+                "standardVoice": standard_voice or voice_media.VOLCENGINE_STANDARD_VOICE,
+                "cloneVoice": clone_voice or "",
+                "speed": profile.get("Speed", 1.0),
             })
         return {
             "ok": True, "profiles": profiles, "enabled": settings["Enabled"],
             "provider": settings["Provider"], "probability": settings["Probability"],
             "groups": settings["Groups"], "privateChats": settings["Private"],
             "timeout": settings["SynthTimeoutSec"], "hotkey": settings["RecordingHotkey"],
-            "device": voice_media.resolve_device(settings["Device"], devices) or settings["Device"], "devices": [
+            "device": settings["Device"], "devices": [
                 {"id": d["id"], "label": d["name"]} for d in devices
             ],
+            "deviceError": device_error,
         }
 
     def flag(name):
@@ -187,6 +203,15 @@ def _phone_voice(root, request):
                         Device=field("device", 512), RecordingHotkey=field("hotkey", 60),
                         Instructions=field("instructions", 1000, True), Probability=number("probability"),
                         SynthTimeoutSec=number("timeout"), Groups=flag("groups"), Private=flag("privateChats"))
+        if pid == "volcengine":
+            settings["StandardVoice"] = field("standardVoice", 160, True) or (
+                settings["Voice"] if settings["Model"] == "standard" else voice_media.VOLCENGINE_STANDARD_VOICE
+            )
+            settings["CloneVoice"] = field("cloneVoice", 160, True) or (
+                settings["Voice"] if settings["Model"] == "clone" else ""
+            )
+            settings["Speed"] = number("speed") if "speed" in request else 1.0
+            settings["Voice"] = settings["CloneVoice"] if settings["Model"] == "clone" else settings["StandardVoice"]
         voice_media.save_settings(root, settings, key)
         return {"ok": True, "message": "语音配置已保存。"}
     key = key or voice_media.load_key(voice_media.key_file(root, pid))
@@ -219,29 +244,24 @@ def run(root: str, request: dict) -> object:
         except Exception:
             raise ValueError("语音操作失败，请检查电脑的声卡和语音服务连接") from None
     if action == "load":
-        devices = _devices()
+        devices, device_error = _devices()
         settings = voice_media.load_settings(root)
-        settings["Device"] = voice_media.resolve_device(settings["Device"], devices) or settings["Device"]
+        settings["Device"] = voice_media.resolve_device(settings.get("Device", ""), devices)
         return {
             "ok": True,
             "settings": settings,
             "devices": devices,
-            "providers": voice_media.provider_rows(root, catalogs=True),
+            "deviceError": device_error,
+            "providers": voice_media.provider_rows(root),
         }
-    if action == "devices":
-        devices = _devices()
-        return {"ok": True, "devices": devices,
-                "selected": voice_media.resolve_device(_text(request, "device"), devices)}
     if action == "disable":
-        current = voice_media.load_settings(root)
-        current["Enabled"] = False
-        return {"ok": True, "settings": voice_media.save_settings(root, current)}
+        settings = voice_media.load_settings(root)
+        settings["Enabled"] = False
+        settings = voice_media.save_settings(root, settings)
+        return {"ok": True, "settings": settings}
     if action == "save":
-        try:
-            saved = voice_media.save_settings(root, request.get("settings"), _text(request, "key"))
-        except TimeoutError:
-            raise ValueError("读取声卡超时，请刷新声卡后重试") from None
-        return {"ok": True, "settings": saved} if request.get("confirm") is True else {"ok": True}
+        settings = voice_media.save_settings(root, request.get("settings"), _text(request, "key"))
+        return {"ok": True, "settings": settings}
     if action in ("check-key", "models", "voices"):
         provider_id = _text(request, "provider")
         key = _text(request, "key") or voice_media.load_key(
@@ -264,9 +284,30 @@ def run(root: str, request: dict) -> object:
                 _text(request, "model"),
             ),
         }
+    if action == "preview":
+        import tempfile
+        import winsound
+        settings = voice_media.normalize_settings(request.get("settings"))
+        if settings["Provider"] != "volcengine":
+            raise ValueError("请选择火山引擎语音")
+        text = _text(request, "text").strip()
+        if not 1 <= len(text) <= 200:
+            raise ValueError("试听文本应为 1～200 字")
+        key = _text(request, "key") or voice_media.load_key(voice_media.key_file(root, "volcengine"))
+        if not key:
+            raise ValueError("请先填写火山引擎 API Key")
+        with tempfile.TemporaryDirectory() as directory:
+            file = str(Path(directory) / "preview.wav")
+            try:
+                voice_media.synthesize(settings, key, text, file, timeout=settings["SynthTimeoutSec"])
+            except voice_media.requests.Timeout:
+                raise ValueError("语音合成超时，请稍后重试") from None
+            except voice_media.requests.RequestException:
+                raise ValueError("火山引擎连接失败，请检查网络") from None
+            winsound.PlaySound(file, winsound.SND_FILENAME | winsound.SND_NODEFAULT)
+        return {"ok": True, "message": "试听完成，未发送微信消息"}
     if action == "test":
-        progress = _report_test if request.get("progress") is True else None
-        return {"ok": True, "message": _test(root, progress)}
+        return {"ok": True, "message": _test(root, _report_test if request.get("progress") else None)}
     if action == "cancel-test":
         _cancel_test(root, _text(request, "testId"))
         return {"ok": True}
@@ -279,9 +320,7 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
         root = str(Path(sys.argv[1]).resolve())
         request = json.loads(sys.stdin.read())
-        if not isinstance(request, dict):
-            raise ValueError("语音请求无效")
-        output = run(root, request)
+        output = run(root, request if isinstance(request, dict) else {})
         sys.stdout.write(json.dumps(output, ensure_ascii=False))
         return 0
     except Exception as exc:

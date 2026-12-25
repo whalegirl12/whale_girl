@@ -205,7 +205,7 @@ test('validateFeed 本身有效：合法示例通过，越界/越权示例被拒
       config: {},
       announcements: [baseAnnouncement({
         action: 'open_url',
-        url: 'https://github.com/Banan1cee/whale_girl/releases',
+        url: 'https://github.com/whalegirl12/whale_girl/releases',
         published_at: '2026-11-24T10:00:00Z',
         min_version: 'v4.2',
         max_version: '4.3.0.1',
@@ -248,4 +248,23 @@ test('validateFeed 本身有效：合法示例通过，越界/越权示例被拒
     assert.ok(errors.some((message) => expected.test(message)),
       `「${label}」的报错文不对题：${errors.join('；')}`);
   }
+});
+
+test('发布工具与 Flutter 客户端指向同一仓库 whalegirl12/whale_girl', () => {
+  const tool = require('../scripts/announce.js');
+  assert.equal(tool.REPO, 'whalegirl12/whale_girl');
+  assert.ok(!read('scripts/announce.js').includes('Banan1cee/whale_girl'), '旧仓库常量不能残留');
+
+  const dart = read('launcher_flutter/lib/data/api/launcher_announcements.dart');
+  for (const source of [
+    'raw.githubusercontent.com/whalegirl12/whale_girl/main/website/content/announcements.json',
+    'cdn.jsdelivr.net/gh/whalegirl12/whale_girl@main/website/content/announcements.json',
+    'wgirl.zyyc.cc/content/announcements.json',
+  ]) {
+    assert.ok(dart.includes(source), `Flutter 公告源缺少 ${source}`);
+  }
+  assert.ok(
+    read('scripts/announce.js').includes('https://github.com/${REPO}/compare/main...${branch}?expand=1'),
+    'PR 链接必须由同一仓库常量生成',
+  );
 });

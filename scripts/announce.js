@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * 公告发布工具（维护者本地用，只改 website/content/announcements.json）。
+ * 公告发布工具（维护者本地用：编辑 website/content/announcements.json，或为 Flutter 启动器写入/清除本机预览文件）。
  *
  * 一条命令做完：追加公告 / 删除公告 / 一键撤下 / 调弹窗节奏，
  * 自动递增 manifest_version、刷新 updated_at，写盘前按客户端同一套规则校验，
@@ -18,7 +18,7 @@ const { execFileSync } = require('node:child_process');
 const ROOT = path.resolve(__dirname, '..');
 const DEFAULT_FEED = path.join(ROOT, 'website', 'content', 'announcements.json');
 const GATE_TEST = path.join(ROOT, 'tests', 'announcements.test.js');
-const REPO = 'Banan1cee/whale_girl';
+const REPO = 'whalegirl12/whale_girl';
 
 const ACTIONS = ['none', 'open_url', 'check_update'];
 const LEVELS = ['info', 'warn', 'critical'];
@@ -185,10 +185,13 @@ function writeFeed(file, feed) {
   fs.renameSync(temporary, file);
 }
 
-function statePath() {
-  const base = process.env.LOCALAPPDATA;
-  if (!base) throw new Error('拿不到 LOCALAPPDATA，无法定位启动器状态文件');
-  return path.join(base, 'WhaleGirl', 'announcements-state.json');
+// Flutter 启动器的数据目录：显式 --data-dir 优先，其次 WHALE_DATA_HOME，默认仓库根 data/。
+// --seed-local 写 announcements.json（本机覆盖，离线优先），--clear-local 同时清远端缓存与已读状态。
+function dataDirectory(options = {}) {
+  if (options['data-dir']) return path.resolve(options['data-dir']);
+  const configured = (process.env.WHALE_DATA_HOME || '').trim();
+  if (configured) return path.resolve(configured);
+  return path.join(ROOT, 'data');
 }
 
 // ── 具体动作 ───────────────────────────────────────────────────────────
@@ -250,9 +253,9 @@ function applyConfig(feed, options, warn) {
 
 // ── 参数 ───────────────────────────────────────────────────────────────
 
-const FLAGS = new Set(['list', 'kill', 'unkill', 'dry-run', 'push', 'help', 'clear-local', 'keep-read', 'no-test']);
+const FLAGS = new Set(['list', 'kill', 'unkill', 'dry-run', 'push', 'help', 'clear-local', 'no-test']);
 const VALUES = new Set(['id', 'level', 'action', 'url', 'priority', 'min-version', 'max-version', 'epoch',
-  'published-at', 'body-file', 'file', 'max-popups', 'delay', 'popups', 'remove', 'seed-local']);
+  'published-at', 'body-file', 'file', 'max-popups', 'delay', 'popups', 'remove', 'seed-local', 'data-dir']);
 
 function parseArgs(argv) {
   const options = { positional: [] };
@@ -305,8 +308,8 @@ function usage() {
   node scripts/announce.js --list                     列出当前公告
   node scripts/announce.js --remove <id>              删除一条公告
   node scripts/announce.js --kill | --unkill          一键撤下 / 恢复全部
-  node scripts/announce.js --seed-local [示例文件]     把公告写进本机缓存，供启动器本地预览
-  node scripts/announce.js --clear-local              清掉本地预览缓存和已读
+  node scripts/announce.js --seed-local [示例文件]     写入 Flutter 启动器本机覆盖公告，供本地预览
+  node scripts/announce.js --clear-local              删除本机覆盖公告、远端缓存与已读状态
 
 内容选项：
   --id <id>            小写字母/数字/._-，默认自动生成
@@ -326,6 +329,7 @@ function usage() {
 
 其他：
   --file <路径>         默认 website/content/announcements.json
+  --data-dir <路径>     Flutter 启动器的 data 目录；默认 WHALE_DATA_HOME 或 <仓库>/data
   --dry-run             只打印结果，不写盘
   --no-test             写完不跑 tests/announcements.test.js
   --push               提交并推送当前分支，打印 PR 链接（不会直接推 main）
@@ -361,14 +365,22 @@ function main(argv = process.argv.slice(2), io = console) {
 
   try {
     if (options['clear-local']) {
-      const target = statePath();
-      fs.rmSync(target, { force: true });
-      log(`已清空本地公告缓存：${target}`);
+      const dir = dataDirectory(options);
+      const targets = [
+        path.join(dir, 'announcements.json'),
+        path.join(dir, 'announcements-cache.json'),
+        path.join(dir, 'announcements-state.json'),
+      ];
+      const removed = targets.filter((target) => fs.existsSync(target));
+      for (const target of targets) fs.rmSync(target, { force: true });
+      if (removed.length) log(`已清空本地公告预览、缓存与已读状态：\n  ${removed.join('\n  ')}`);
+      else log(`本地没有公告预览、缓存或已读状态：${dir}`);
       return 0;
     }
 
     if (options['seed-local'] !== undefined) {
-      const sourceFile = path.resolve(options['seed-local'] || file);      const seed = loadFeed(sourceFile);
+      const sourceFile = path.resolve(options['seed-local'] || file);
+      const seed = loadFeed(sourceFile);
       const errors = validateFeed(seed);
       if (errors.length) {
         io.error(`示例公告文件不符合规格，未写入：\n  ${errors.join('\n  ')}`);
@@ -377,19 +389,14 @@ function main(argv = process.argv.slice(2), io = console) {
       const cache = JSON.parse(JSON.stringify(seed));
       cache.manifest_version = Math.max(Number(cache.manifest_version) || 1, SEED_VERSION);
       cache.updated_at = new Date().toISOString();
-      const target = statePath();
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      const payload = { read: {}, cache, cached_at: new Date().toISOString() };
-      if (options['keep-read'] && fs.existsSync(target)) {
-        try {
-          const previous = JSON.parse(fs.readFileSync(target, 'utf8'));
-          if (previous.read && typeof previous.read === 'object') payload.read = previous.read;
-        } catch { /* 旧文件损坏就当没有 */ }
-      }
-      fs.writeFileSync(target, JSON.stringify(payload, null, 2) + '\n', 'utf8');
-      log(`已写入本地预览缓存：${target}`);
+      const dataDir = dataDirectory(options);
+      const target = path.join(dataDir, 'announcements.json');
+      writeFeed(target, cache);
+      // 本地预览要能看到启动弹窗与未读角标：清掉已读记录（保留远端缓存，恢复后仍可离线）。
+      try { fs.rmSync(path.join(dataDir, 'announcements-state.json'), { force: true }); } catch { /* 状态文件只读时交给下次启动重试 */ }
+      log(`已写入本地预览公告：${target}`);
       log(`共 ${cache.announcements.length} 条公告，序号 ${cache.manifest_version}。`);
-      log('启动 WhaleLauncher.exe（会弹 UAC）即可看到弹窗和铃铛；测试完记得 --clear-local。');
+      log('已清空本地已读记录，重启 Flutter 启动器可看到启动弹窗与未读角标；测试完记得 --clear-local。');
       return 0;
     }
 
@@ -512,7 +519,7 @@ function push(file, feed, io) {
   return 0;
 }
 
-module.exports = { main, validateFeed, loadFeed, writeFeed };
+module.exports = { main, validateFeed, loadFeed, writeFeed, REPO, SEED_VERSION };
 
 if (require.main === module) {
   process.exitCode = main();

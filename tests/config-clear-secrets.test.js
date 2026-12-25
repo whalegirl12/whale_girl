@@ -86,3 +86,28 @@ test('不允许清除非密钥字段', (t) => {
   const f = fixture(t);
   assert.throws(() => clearSecrets(f.runtime, ['websearch.api.providers']), /不允许清除/);
 });
+
+test('关闭语音/搜索开关或移除服务商不会自动删除 Key 或清空 providers', (t) => {
+  const f = fixture(t);
+  applyConfigPatch(f.runtime, { 'voice.enabled': false, 'websearch.api.enabled': false });
+  applyConfigPatch(f.runtime, { 'websearch.api.providers': [] });
+
+  const saved = JSON.parse(fs.readFileSync(path.join(f.root, 'config.json'), 'utf8'));
+  assert.equal(saved.voice.enabled, false);
+  assert.equal(saved.voice.apiKey, 'voice-key');
+  assert.equal(saved.websearch.api.enabled, false);
+  assert.deepEqual(saved.websearch.api.providers, []);
+  assert.equal(saved.websearch.deepseek.apiKey, 'search-key');
+  assert.equal(saved.websearch.zhihu.accessSecret, 'zhihu-secret');
+
+  // 旧 settings.json 覆盖项也不能因为关闭总开关被顺带删除。
+  const settings = JSON.parse(fs.readFileSync(path.join(f.root, 'data', 'settings.json'), 'utf8'));
+  assert.equal(settings.voiceApiKey, 'old-voice-key');
+  assert.equal(settings.keys.voice, 'old-voice-key-2');
+  assert.equal(settings.websearch.deepseek.apiKey, 'stale-search-key');
+
+  const pub = publicConfig(f.runtime.config);
+  assert.equal(pub.secrets['voice.apiKey'], true);
+  assert.equal(pub.secrets['websearch.deepseek.apiKey'], true);
+  assert.equal(pub.secrets['websearch.zhihu.accessSecret'], true);
+});

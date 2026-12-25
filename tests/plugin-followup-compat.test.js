@@ -36,8 +36,9 @@ const WASM = {
 const skip = Object.values(WASM).every(file => fs.existsSync(file))
   ? false : 'tests/fixtures/old-wasm/*.wasm 不在仓库里';
 // 兄弟市场仓库里的参考实现：有就做逐条差分，没有就只跑真实字节码（CI 不依赖它）。
-const REFERENCE = path.join(__dirname, '..', '..', 'whale-girl-plugins',
-  'plugins', 'followup-window', 'src', 'reference.js');
+const REFERENCE = ['whale-girl-plugins', 'WG-plugins']
+  .map(repo => path.join(__dirname, '..', '..', repo, 'plugins', 'followup-window', ...(repo === 'WG-plugins' ? ['legacy'] : []), 'src', 'reference.js'))
+  .find(file => fs.existsSync(file));
 
 const T0 = Date.parse('2026-11-25T12:00:00.000Z');
 const WINDOW_MS = 180000;

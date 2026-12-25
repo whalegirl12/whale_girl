@@ -1,9 +1,14 @@
 part of 'launcher_controller.dart';
 
 int comparePluginVersions(String left, String right) {
+  final strict = comparePluginVersionsStrict(left.trim(), right.trim());
+  if (strict != null) return strict;
   final leftParts = left.split(RegExp(r'[.+-]'));
   final rightParts = right.split(RegExp(r'[.+-]'));
-  for (var index = 0; index < 3; index++) {
+  final length = leftParts.length > rightParts.length
+      ? leftParts.length
+      : rightParts.length;
+  for (var index = 0; index < length; index++) {
     final a =
         index < leftParts.length ? int.tryParse(leftParts[index]) ?? 0 : 0;
     final b =
@@ -164,7 +169,8 @@ class _PhoneFeatures {
 
   bool _installable(PluginCatalogEntry? listing, InstalledPlugin? old) =>
       listing != null &&
-      comparePluginVersions(c.version, listing.manifest.minAppVersion) >= 0 &&
+      listing.manifest.isHostCompatible(c.version,
+          appEpoch: pluginHostAppEpoch) &&
       (old == null ||
           (listing.author.trim().toLowerCase() ==
                   old.manifest.author.trim().toLowerCase() &&
@@ -233,14 +239,22 @@ class _PhoneFeatures {
     }
     if (action == 'market-install') {
       final listing = catalog[id];
+      if (listing != null) {
+        final incompatibility = listing.manifest
+            .hostCompatibilityError(c.version, appEpoch: pluginHostAppEpoch);
+        if (incompatibility != null) throw FormatException(incompatibility);
+      }
       if (listing == null || !_installable(listing, item)) {
         throw const FormatException('未找到可安装的兼容版本');
       }
       if (item != null && (item.enabled || c.activeThemePluginId == id)) {
         throw const FormatException('请先停用此插件再更新');
       }
-      await service.install(await service.downloadPackage(listing),
-          replaceExisting: item != null);
+      await service.install(
+        await service.downloadPackage(listing, hostVersion: c.version),
+        replaceExisting: item != null,
+        hostVersion: c.version,
+      );
       return {'ok': true, 'message': '插件已安装，请按需确认权限。'};
     }
     if (item == null) throw const FormatException('电脑上未找到这个插件');
@@ -255,14 +269,14 @@ class _PhoneFeatures {
       if (_needsDesktop(item.manifest)) {
         throw const FormatException('请在电脑插件市场确认权限并启用');
       }
-      if (comparePluginVersions(c.version, item.manifest.minAppVersion) < 0) {
-        throw const FormatException('插件版本不兼容');
-      }
+      final incompatibility = item.manifest.hostCompatibilityError(c.version,
+          appEpoch: pluginHostAppEpoch);
+      if (incompatibility != null) throw FormatException(incompatibility);
       if (item.manifest.isTheme) {
         await c.applyThemePackage(id, item.bundle.entryBytes,
             installDirectory: item.installDirectory);
       } else {
-        await service.enable(id);
+        await service.enableForHost(id, c.version);
       }
     } else {
       throw const FormatException('插件开关状态无效');

@@ -23,6 +23,7 @@ from .contracts import ProfileError, control_paths, load_project_config, validat
 from .backup import BackupManager
 from .capabilities import capability_report
 from .ui_probe import capture_login_qr, login_action, login_status, probe as probe_ui
+from .startup_ui import RememberedLogin
 from .migration import MigrationManager
 from .paths import (
     bridge_log_file,
@@ -250,6 +251,9 @@ class Supervisor:
         self._reload_pending = False
         self._reload_error = ""
         self._configuration_dirty = False
+        self._last_notice_check = 0.0
+        self._remembered_login = RememberedLogin()
+        self._notice_status = {"status": "not_checked", "dismissed": False}
         self._started_at = 0.0
         self._state = self._load_state()
         self.lease = ControlLease(self.control_socket.with_name("control-lease.json"))
@@ -339,6 +343,7 @@ class Supervisor:
                     int(float(self._pairing.get("expiresAt") or 0) * 1000)
                 )
             console_env["WHALE_LINUX_RUNTIME"] = "1"
+            console_env["WHALE_MOMENTS_TEXT"] = "1"
             specs.append(ComponentSpec(
                 "web",
                 [self._node_runtime(), "tools/remote-console/server.js", "--linux"],
@@ -1029,6 +1034,13 @@ class Supervisor:
             snapshot = login_status(self._session, self._base_env()).as_dict()
             snapshot['automaticSend'] = bool(snapshot['automaticSend'] and self.lease.auto_allowed())
             return snapshot
+        if action == "update-notice":
+            try:
+                self._notice_status = probe_ui('update-notice', self._session, self._base_env())
+            except ControlError as exc:
+                self._notice_status = {"status": exc.code, "dismissed": False}
+            self._last_notice_check = self.clock()
+            return dict(self._notice_status)
         if action == "login-action":
             if payload.get('confirm') is not True:
                 raise ControlError('login_confirmation_required', 'login-action requires confirm=true', 400)
@@ -1209,6 +1221,8 @@ class Supervisor:
             "restartRequired": self._configuration_dirty,
             "restartPending": self._reload_pending,
             "restartError": self._reload_error,
+            "updateNotice": {**self._notice_status, "checkedAt": self._last_notice_check},
+            "rememberedLogin": self._remembered_login.result,
             "bodyLogged": False,
         }
 
@@ -1297,6 +1311,20 @@ class Supervisor:
             self.start_components()
             while not self.stop_event.wait(1.0):
                 self._recover_components()
+                if self.clock() - self._last_notice_check >= 15:
+                    try:
+                        with self._component_lock:
+                            self._remembered_login.tick(self._session, self._base_env(), self.lease)
+                            with self.lease.login_maintenance():
+                                self._notice_status = probe_ui('dismiss-notice', self._session, self._base_env())
+                            self._last_notice_check = self.clock()
+                    except ControlError as exc:
+                        self._notice_status = {"status": "paused" if exc.code == 'manual_control_active' else "probe_failed",
+                                               "reason": exc.code, "dismissed": False}
+                        self._last_notice_check = self.clock()
+                    except Exception:
+                        self._notice_status = {"status": "probe_failed", "dismissed": False}
+                        self._last_notice_check = self.clock()
                 self._save_state()
                 if self._fatal:
                     break

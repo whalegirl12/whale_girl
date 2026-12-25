@@ -2,14 +2,18 @@
 
 const vision = require('../../adapters/vision');
 const { describeError, errorMessage } = require('../../infra/errors');
-const { json, readBody } = require('../util');
+const { json, readBody, BODY_LIMITS } = require('../util');
 
 module.exports = function register(router) {
   // 「测试看图」：拿内置的 64x64 PNG 试一下 Key 通不通。
   // body.apiKey 可选 —— 可以先测再保存。
   router.post('/api/vision/test', async (runtime, req, res) => {
     let vbody = {};
-    try { vbody = await readBody(req); } catch { vbody = {}; }
+    try { vbody = await readBody(req); } catch (err) {
+      // 超限必须原样交给 Router 回 413；只有「没带/带坏了小请求体」才按可选参数忽略。
+      if (err && err.statusCode === 413) throw err;
+      vbody = {};
+    }
     const override = vbody && typeof vbody.apiKey === 'string' ? vbody.apiKey.trim() : '';
     const cfg = override
       ? { ...runtime.config, vision: { ...(runtime.config.vision || {}), apiKey: override } }
@@ -29,7 +33,7 @@ module.exports = function register(router) {
 
   router.post('/api/vision', async (runtime, req, res) => {
     try {
-      const body = await readBody(req, 12 * 1024 * 1024);
+      const body = await readBody(req, BODY_LIMITS.visionImage);
       const text = await vision.describe(runtime.config, {
         imageBase64: body && body.image,
         mime: (body && body.mime) || 'image/jpeg',

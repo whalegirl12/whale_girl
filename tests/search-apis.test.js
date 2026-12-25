@@ -188,3 +188,19 @@ test('知乎到达 4999 本地上限后跳过请求，DeepSeek 仍可用', async
   assert.equal(out.items.length, 1);
   assert.ok(out.attempts.some((a) => a.provider === 'zhihu' && a.code === 'quota_exceeded'));
 });
+
+
+test('Tavily 使用独立授权、过滤非法 URL，并受 API 开关控制', async t => {
+  const calls = fakePost(t, () => ({body:{results:[
+    {title:'资料',url:'https://example.org/',content:'正文',published_date:'2026-01-01'},
+    {title:'非法',url:'javascript:alert(1)'},
+  ]}}));
+  const websearch={api:{enabled:true,providers:['tavily']},tavily:{apiKey:'unit-tavily'}};
+  const out=await apiSearch({query:'测试',websearch,timeoutMs:1000});
+  assert.equal(out.items.length,1); assert.equal(out.items[0].provider,'tavily');
+  assert.equal(calls[0].options.headers.Authorization,'Bearer unit-tavily');
+  assert.equal(JSON.parse(calls[0].body).query,'测试');
+  await apiSearch({query:'测试',websearch:{...websearch,api:{...websearch.api,enabled:false}}});
+  assert.equal(calls.length,1);
+  assert.ok(require('../src/infra/configPatch').SECRET_PATHS.has('websearch.tavily.apiKey'));
+});

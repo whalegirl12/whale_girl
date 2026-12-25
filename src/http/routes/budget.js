@@ -9,12 +9,13 @@ module.exports = function register(router) {
     const params = info && info.url ? info.url.searchParams : new URLSearchParams();
     const out = Number(params.get('outputTokens')) || 0;
     const budget = Number(params.get('dialogueBudget')) || 0;
+    // 峰谷按账单时区（北京时间）计，和 usage.js 的 lastUsage.cost 同口径；
+    // env.timezone 只影响显示，传进来会把预算页的峰谷算成用户本地时间。
     return json(res, 200, estimate(runtime.config, {
       ...(out > 0 ? { outputTokens: out } : {}),
       ...(budget > 0 ? { dialogueBudget: budget } : {}),
       provider: runtime.llm?.provider || '',
       model: runtime.llm?.model || '',
-      timeZone: runtime.config?.env?.timezone || 'Asia/Shanghai',
     }));
   });
 };

@@ -60,7 +60,7 @@ void main() {
     await directory.delete(recursive: true);
   });
 
-  testWidgets('distinct theme tokens reach all ten launcher pages',
+  testWidgets('distinct theme tokens reach every launcher page',
       (tester) async {
     tester.view.physicalSize = const Size(880, 800);
     tester.view.devicePixelRatio = 1;
@@ -148,15 +148,31 @@ void main() {
     await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)));
     await tester.pump();
-    final selectedBorder =
-        tester.widgetList<Container>(find.byType(Container)).where((container) {
-      final decoration = container.decoration;
-      return decoration is BoxDecoration &&
-          decoration.border is Border &&
-          (decoration.border! as Border).left.color == package.colors['accent'];
-    });
-    expect(selectedBorder, isNotEmpty,
-        reason: 'sidebar selection must consume the theme accent token');
+    // 紧凑导航用选中图标着色。页面里的颜色预览边框不能证明侧栏着色。
+    final settingsIcon = find.descendant(
+      of: find.byTooltip('设置'),
+      matching: find.byIcon(Icons.settings_outlined),
+    );
+    expect(
+        tester
+            .widgetList<Icon>(settingsIcon)
+            .where((icon) => icon.color == package.colors['accent']),
+        hasLength(1));
+    controller.selectPage(LauncherPage.themes);
+    await tester.pump();
+    expect(
+        tester
+            .widgetList<Icon>(settingsIcon)
+            .where((icon) => icon.color == package.colors['accent']),
+        isEmpty);
+    expect(
+        tester
+            .widgetList<Icon>(find.descendant(
+              of: find.byTooltip('外观与主题'),
+              matching: find.byIcon(Icons.palette_outlined),
+            ))
+            .where((icon) => icon.color == package.colors['accent']),
+        hasLength(1));
   });
 
   test('pages do not hard-code the default accent while consuming tokens', () {

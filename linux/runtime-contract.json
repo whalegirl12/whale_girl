@@ -59,6 +59,7 @@
       "control-release",
       "control-recover",
       "control-status",
+      "update-notice",
       "kernel-endpoint"
     ]
   },

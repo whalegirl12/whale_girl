@@ -21,13 +21,10 @@ function debugState(runtime, { now = Date.now() } = {}) {
   // 诊断页要跟真实提示词看同一个「现在」：人设按 env.timezone 换了墙上时间，
   // 这里如果还用系统本地时间，时区一改就会出现「预览和实际不一样」。
   const at = time.zonedDate(Number(now) || Date.now(), time.resolveTimeZone(config));
-  const mood = persona.moodFor(at);
   const master = (config.persona && config.persona.master) || {};
   return {
     ok: true,
     nowLabel: `${persona.timeLabel(at)} ${['周日', '周一', '周二', '周三', '周四', '周五', '周六'][at.getDay()]}`,
-    mood: { name: mood.name, hint: mood.hint },
-    activity: persona.activityFor(at),
     persona: {
       name: config.persona.name,
       aliases: config.persona.aliases || [],
@@ -128,7 +125,7 @@ async function debugPrompt(runtime, body) {
   const chatTitle = String(body.chatTitle || '').trim();
   const text = String(body.text || '');
   // 和微信里真正跑消息时用同一个判定（src/core/master.js），否则诊断页会「说认了、实际没认」
-  const masterHit = matchMaster(config, { platform: 'wechat', senderId, senderName });
+  const masterHit = matchMaster(config, { platform: 'wechat', senderId, senderName }, runtime.contacts || null);
   const isMaster = masterHit.isMaster;
 
   let linkText = '';
@@ -158,7 +155,7 @@ async function debugPrompt(runtime, body) {
     profile: { count: 1, notes: [] },
     notes: [],
     now,
-    envBlock: envInfo.systemBlock(config, VERSION),
+    envBlock: envInfo.systemBlock(config, VERSION, { locationProbe: runtime.locationProbe }),
   });
   const turns = context.buildTurns(
     { ...msg, cleanText: text },

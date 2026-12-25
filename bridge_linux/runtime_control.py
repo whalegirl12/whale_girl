@@ -42,6 +42,7 @@ CONTROL_ACTIONS = frozenset({
     "login-status",
     "login-qr",
     "login-action",
+    "update-notice",
     "backup-create",
     "backup-inspect",
     "backup-restore",
@@ -53,7 +54,7 @@ CONTROL_ACTIONS = frozenset({
 })
 READ_ONLY_ACTIONS = frozenset({
     "kernel-endpoint", "status", "diagnostics", "logs", "config-read", "login-status",
-    "login-qr", "control-status",
+    "login-qr", "control-status", "update-notice",
 })
 RECOVERY_CHECKS = ("account", "target", "focus", "draft", "queue", "control")
 _LEASE_LOCKS: dict[str, Any] = {}
@@ -109,6 +110,15 @@ class ControlLease:
         with self._locked():
             if not self.auto_allowed():
                 raise ControlError('manual_control_active', 'automatic UI writes are paused')
+            yield
+
+    @contextmanager
+    def login_maintenance(self):
+        # Login cannot satisfy the normal logged-in recovery check. It still
+        # shares the writer lock and must never override a manual controller.
+        with self._locked():
+            if self.snapshot()['owner']:
+                raise ControlError('manual_control_active', 'login automation is paused')
             yield
 
     def _default(self) -> dict[str, Any]:

@@ -19,9 +19,21 @@
 - 配对 Key 允许启停应用和更改设置，只输入到你自己的设备。首次授权完整系统权限的 JavaScript 插件、设置微信数据库路径，请在电脑上操作。改模型接口站点时填写对应 API Key。
 - 关闭第 2 步窗口可以停止控制台，停用转发时按 Tailscale 文档关闭对应 Serve 端口。要换配对 Key，关闭窗口后删除当前 Windows 用户 `%LOCALAPPDATA%\WhaleGirlRemoteConsole\saved-pairing-8790.xml`，再打开第 2 步。自定义端口用户使用对应端口号的文件。[停用 Serve](https://tailscale.com/docs/reference/examples/serve)
 
+## 网络边界：只代理本机内核
+
+远程控制台解决的是“手机远程操作电脑上的鲸鲸”，不是“连接另一台电脑的内核”：
+
+- 控制台进程必须和鲸鲸内核（或桌面启动器）运行在同一台电脑上。手机只访问控制台自己的端口，配对后的请求凭控制台配对 Key 鉴权；内核对内网/公网开启的 `server.allowRemote` + `x-bot-token` 不用于这条链路，控制台也不需要知道桥接 token。
+- 直连内核模式固定访问 `http://127.0.0.1:<内核端口>`（`WHALE_KERNEL_PORT` 只改端口，不能改成远程主机）；经启动器代理的模式走本机启动器控制通道（同样只连 `127.0.0.1`）。两条路径都不发送 `x-bot-token`。
+- 如果内核把直连请求当成远程访问或仅本机接口而返回 HTTP 401/403，控制台会把内核给出的原因显示出来，并在没有响应正文时提示“只通过本机回环访问鲸鲸内核，不支持直连远程内核”。此时请确认控制台与内核在同一台电脑上，内核 `server.host` 保持 `127.0.0.1`，不要把 `WHALE_KERNEL_PORT` 当远程地址用。
+- 需要从其他机器直接调用内核 API 时，使用外部网关/第三方客户端并携带 `x-bot-token`，见 [`docs/GATEWAY.md`](../../docs/GATEWAY.md) 的“远程访问的边界”。
+
 ## 测试
 
-在源代码根目录运行 `node tests/phone-remote-console.test.js`。测试使用本机模拟服务，覆盖配对、开关、离线设置和表情包预览。
+在源代码根目录运行 `node tests/phone-remote-console.test.js` 与
+`node tests/remote-console-loopback.test.js`。前者使用本机模拟服务覆盖配对、开关、离线设置和
+表情包预览；后者覆盖直连分支只访问 `127.0.0.1`、不携带 `x-bot-token`，以及把内核 401/403
+原因透回手机的边界。
 
 ## 排障：手机浏览器打不开控制台地址
 

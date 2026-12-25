@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DEFAULT_CONFIG } = require('../src/infra/config');
+const { FIELDS } = require('../src/infra/configSchema');
 const exampleConfig = require('../config/config.example.json');
 const schema = require('../launcher_flutter/assets/config/windows-settings.json');
 
@@ -35,6 +36,19 @@ test('kernel-bound fields use real configuration paths and the matching patch/re
   }
 });
 
+test('numeric launcher controls do not offer a slider value below the kernel minimum', () => {
+  for (const field of fields.filter(item =>
+    item.interface.kind === 'config-patch' &&
+    ['num', 'slider', 'sliderInput', 'selectnum'].includes(item.kind))) {
+    const spec = FIELDS[field.path];
+    if (!spec || spec.min === undefined) continue;
+    assert.ok(field.min == null || field.min >= spec.min,
+      `${field.path}: slider min ${field.min} < kernel min ${spec.min}`);
+    assert.ok(field.inputMin == null || field.inputMin >= spec.min,
+      `${field.path}: input min ${field.inputMin} < kernel min ${spec.min}`);
+  }
+});
+
 test('service settings and launcher appearance keep their separate persistence contracts', () => {
   for (const key of ['provider', 'baseUrl', 'model', 'thinking', 'apiKey',
     'visionProvider', 'visionBaseUrl', 'visionModel', 'visionApiKey']) {
@@ -55,4 +69,36 @@ test('service settings and launcher appearance keep their separate persistence c
   }
   assert.deepEqual(byPath.get('backdropFit').options.map(option => option.value),
     ['fill', 'stretch', 'uniform']);
+});
+
+test('voice and search copy never promises automatic key deletion', () => {
+  const groups = new Map(schema.groups.map(group => [group.id, group]));
+  const voice = groups.get('api.voice');
+  const search = groups.get('api.search');
+  const voiceHint = byPath.get('voice.enabled').hint;
+  const searchHint = byPath.get('websearch.api.enabled').hint;
+
+  // 关闭开关只改 enabled，后端与 Flutter 保存路径都不会顺带 clear-secrets。
+  assert.match(voice.note, /不会自动删除专用语音 Key/);
+  assert.match(voiceHint, /不会自动删除已保存的语音 Key/);
+  assert.match(voiceHint, /也不会删除聊天 Key/);
+  assert.match(search.note, /不会清空服务商列表或删除搜索 Key/);
+  assert.match(searchHint, /已选服务商和已保存的搜索 Key 都会保留/);
+  assert.match(searchHint, /不会自动清空或删除/);
+  for (const [name, text] of Object.entries({
+    'api.voice.note': voice.note,
+    'voice.enabled.hint': voiceHint,
+    'api.search.note': search.note,
+    'websearch.api.enabled.hint': searchHint,
+  })) {
+    assert.doesNotMatch(text, /关闭会清空|并删除专用语音|并删除已保存的搜索|并清空已添加|清空服务商列表并删除/, name);
+  }
+  assert.equal(voice.saveMode, 'per-field /api/config');
+  assert.equal(search.saveMode, 'per-field /api/config');
+
+  const removeProvider = schema.behaviors.find(item => item.id === 'search.removeProvider');
+  assert.ok(removeProvider);
+  assert.equal(removeProvider.kind, 'array-edit-keeps-secrets');
+  assert.equal(removeProvider.interface, 'config-patch');
+  assert.match(removeProvider.detail, /只有显式调用 \/api\/config\/clear-secrets 才会删除/);
 });

@@ -28,6 +28,12 @@ test('配对、数据白名单、指定操作和内核离线', async t => {
   let statusCode = 200;
   let statusBody;
   let failStatusAfterSave = false;
+  const commentsSnapshot = { ok: true, account: 'fixture-account', settings: {
+    enabled: false, auto: false, interval: 15, limit: 10, start: '08:00', end: '23:00', daily: 20,
+    whitelist: [], prompt: '',
+  }, pending: [{ id: 'comment-1', post: '测试动态', author: '测试用户', authorId: 'wxid-user',
+    text: '测试评论', time: 1700000000000, draft: '测试回复', reason: '待人工审核', status: 'pending' }],
+  history: [], today: 0, ignored: 0, lastCheck: 0, initialized: false, busy: false, revision: 0 };
   const calls = [];
   const upstream = http.createServer(async (req, res) => {
     let body = '';
@@ -96,6 +102,23 @@ test('配对、数据白名单、指定操作和内核离线', async t => {
         interval: 6, maxPerDay: 1, status: 'idle', account: 'private-publish-account' };
     }
     if (req.url === '/api/moments/publish-test') payload = { status: 'queued' };
+    if (req.url === '/api/moments/comments/snapshot') payload = commentsSnapshot;
+    if (req.url.startsWith('/api/wechat/contacts?')) payload = { items: [
+      { wxid: 'wxid-found', name: '找到的人', remark: '手机好友' },
+    ] };
+    if (req.url === '/api/moments/comments/settings' && req.method === 'POST') {
+      commentsSnapshot.settings = parsed.settings;
+      commentsSnapshot.revision++;
+      payload = { ok: true };
+    }
+    if (['/api/moments/comments/check', '/api/moments/comments/generate',
+      '/api/moments/comments/reply', '/api/moments/comments/ignore'].includes(req.url) && req.method === 'POST') {
+      payload = { ok: true };
+      if (req.url.endsWith('/ignore')) {
+        commentsSnapshot.pending = commentsSnapshot.pending.filter(item => item.id !== parsed.id);
+        commentsSnapshot.ignored++;
+      }
+    }
     if (req.url === '/api/stickers/status' && state.stickers) payload = { emotions: [{ key: 'x:自定义', label: '自定义', count: 1,
       items: [{ id: '自定义/图.png', name: '图.png', path: 'private-path' }] }] };
     if (req.url.startsWith('/api/stickers/image?')) {
@@ -291,6 +314,35 @@ test('配对、数据白名单、指定操作和内核离线', async t => {
     assert.equal(state.javascriptPlugins, false);
     assert.equal((await post('/console/identity', { masterRoast: false })).status, 200);
     assert.equal((await post('/console/identity', { masterRoast: 'true' })).status, 400);
+  });
+
+  await t.test('朋友圈评论助手只转发固定接口、绑定当前账号并在发送前拦截待核实记录', async () => {
+    const command = (action, fields = {}, headers = auth) => post('/console/moments-comments', { action, ...fields }, headers);
+    assert.equal((await command('snapshot', {}, {})).status, 401);
+    const initial = await (await command('snapshot')).json();
+    assert.equal(initial.account, 'fixture-account');
+    assert.deepEqual(Object.keys(initial).sort(), ['account', 'busy', 'history', 'ignored', 'initialized',
+      'lastCheck', 'ok', 'pending', 'revision', 'settings', 'today'].sort());
+    const settings = { ...initial.settings, enabled: true, whitelist: [{ id: 'wxid-user', name: '测试用户' }] };
+    assert.equal((await command('settings', { account: initial.account, revision: initial.revision, settings })).status, 200);
+    assert.ok(calls.some(([, url, body]) => url === '/api/moments/comments/settings' &&
+      body?.account === 'fixture-account' && body?.revision === 0 && body?.settings?.enabled === true));
+    const contacts = await (await command('contacts', { account: initial.account, q: '手机 好友' })).json();
+    assert.deepEqual(contacts.items, [{ id: 'wxid-found', name: '手机好友' }]);
+    assert.ok(calls.some(([, url]) => url === '/api/wechat/contacts?q=%E6%89%8B%E6%9C%BA+%E5%A5%BD%E5%8F%8B&type=user'));
+    assert.equal((await command('check', { account: 'other-account' })).status, 409);
+    assert.equal((await command('check', { account: initial.account })).status, 200);
+    assert.equal((await command('generate', { account: initial.account, id: 'comment-1' })).status, 200);
+    assert.equal((await command('reply', { account: initial.account, id: 'comment-1', content: '回复内容' })).status, 200);
+    assert.ok(calls.some(([, url, body]) => url === '/api/moments/comments/reply' &&
+      body?.account === 'fixture-account' && body?.id === 'comment-1' && body?.content === '回复内容'));
+    assert.equal((await command('ignore', { account: initial.account, id: 'comment-1' })).status, 200);
+    assert.ok(calls.some(([, url, body]) => url === '/api/moments/comments/ignore' && body?.id === 'comment-1'));
+    commentsSnapshot.pending = [{ id: 'comment-1', post: '测试动态', author: '测试用户', authorId: 'wxid-user',
+      text: '测试评论', time: 1700000000000, draft: '测试回复', reason: '结果待核实', status: 'uncertain' }];
+    assert.equal((await command('reply', { account: initial.account, id: 'comment-1', content: '不要重发' })).status, 409);
+    assert.equal(calls.some(([, url, body]) => url === '/api/moments/comments/reply' && body?.content === '不要重发'), false);
+    assert.equal((await command('/api/config', { account: initial.account })).status, 400);
   });
 
   await t.test('内核返回错误或无效 JSON 时不显示为离线', async () => {

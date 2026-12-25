@@ -41,23 +41,40 @@ function momentsSettings(config) {
  *   被静默写成 0（显式 0 仍然保留）。
  * - mode='offline'（默认）：只挑本次提交的自有字段，类型/空白交给 configPatch 统一校验。
  */
+const MOMENTS_NUMBER_KEYS = ['autoLikeMaxPerDay', 'autoReadEveryHours', 'autoCommentMaxPerDay',
+  'autoCommentMinGapMinutes', 'autoCommentMaxChars'];
+const MOMENTS_BOOL_KEYS = ['autoLike', 'autoComment', 'autoCommentUseImage'];
+const MOMENTS_TEXT_KEYS = ['autoCommentTargets', 'autoCommentWindow'];
+
 function prepareMomentsSettingsPatch(body, { mode = 'offline' } = {}) {
   const patch = {};
+  const source = body && typeof body === 'object' ? body : {};
+  // 启动器按配置路径提交（moments.autoLike），其它调用方用短字段名；两种写法指向同一个字段。
+  const has = (key) => own(source, key) || own(source, 'moments.' + key);
+  const pick = (key) => own(source, key) ? source[key] : source['moments.' + key];
   if (mode === 'online') {
-    const source = body || {};
-    if (typeof source.autoLike === 'boolean') patch['moments.autoLike'] = source.autoLike;
-    for (const key of ['autoLikeMaxPerDay', 'autoReadEveryHours']) {
-      if (source[key] === undefined) continue;
-      if (typeof source[key] === 'string' && !source[key].trim()) {
+    for (const key of MOMENTS_BOOL_KEYS) {
+      const value = pick(key);
+      if (typeof value === 'boolean') patch['moments.' + key] = value;
+    }
+    // 主动评论的目标名单和时段是文本；类型不对交给 configSchema 拒绝。
+    for (const key of MOMENTS_TEXT_KEYS) {
+      const value = pick(key);
+      if (typeof value === 'string') patch['moments.' + key] = value;
+    }
+    for (const key of MOMENTS_NUMBER_KEYS) {
+      if (!has(key)) continue;
+      const value = pick(key);
+      if (typeof value === 'string' && !value.trim()) {
         // 和 configPatch 对空白数字的既有拒绝保持同一文案/状态码。
         throw Object.assign(new Error('「moments.' + key + '」要填数字'), { statusCode: 400 });
       }
-      patch['moments.' + key] = Number(source[key]);
+      patch['moments.' + key] = Number(value);
     }
     return patch;
   }
-  for (const key of ['autoLike', 'autoLikeMaxPerDay', 'autoReadEveryHours']) {
-    if (own(body, key)) patch['moments.' + key] = body[key];
+  for (const key of [...MOMENTS_BOOL_KEYS, ...MOMENTS_NUMBER_KEYS, ...MOMENTS_TEXT_KEYS]) {
+    if (has(key)) patch['moments.' + key] = pick(key);
   }
   return patch;
 }

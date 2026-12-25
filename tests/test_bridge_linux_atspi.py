@@ -53,6 +53,13 @@ class FakeNode:
         self.action_calls = 0
         self.send_target = None
 
+    def get_state_set(self):
+        class States:
+            @staticmethod
+            def contains(_state):
+                return True
+        return States()
+
     def get_child_count(self):
         return len(self.children)
 
@@ -158,12 +165,43 @@ class BridgeLinuxAtspiTests(unittest.TestCase):
             side_effect=lambda node, coord_type=None: tuple(node.bounds),
         )
         self.bounds_patch.start()
+        self.visibility_patch = mock.patch('bridge_linux.login._visible', return_value=True)
+        self.visibility_patch.start()
+        self.addCleanup(self.visibility_patch.stop)
         self.addCleanup(self.bounds_patch.stop)
 
     def test_desktop_override_does_not_shadow_method(self):
         desktop, _, _ = make_app()
         client = AtspiWechat(desktop)
         self.assertEqual(client.find_application().get_name(), "wechat")
+
+    def test_embedded_wechat_browser_is_not_a_second_desktop_client(self):
+        desktop, _, _ = make_app()
+        desktop.children.append(FakeNode('WeChatAppEx.bin', 'application'))
+        self.assertEqual(AtspiWechat(desktop).find_application().get_name(), 'wechat')
+
+    def test_release_notice_probe_never_dismisses_unnamed_or_other_dialogs(self):
+        desktop, _, _ = make_app()
+        app = desktop.children[0]
+        app.children.append(FakeNode('微信', 'dialog', [
+            FakeNode('退出登录?', 'label', bounds=(100, 100, 100, 20)),
+            FakeNode('关闭', 'push button', bounds=(120, 130, 40, 20)),
+        ], bounds=(90, 90, 200, 100)))
+        client = AtspiWechat(desktop)
+        self.assertEqual(client.release_notice_status()['status'], 'absent')
+
+    def test_release_notice_requires_unique_named_window_and_visible_close(self):
+        desktop, _, _ = make_app()
+        app = desktop.children[0]
+        notice = FakeNode('更新说明 4.1.13', 'dialog', [
+            FakeNode('新功能介绍', 'label', bounds=(100, 100, 100, 20)),
+            FakeNode('关闭', 'push button', bounds=(180, 100, 30, 20)),
+        ], bounds=(90, 90, 200, 160))
+        app.children.append(notice)
+        result = AtspiWechat(desktop).release_notice_status()
+        self.assertEqual(result, {'status': 'recognized', 'dismissed': False})
+        app.children.append(notice)
+        self.assertEqual(AtspiWechat(desktop).release_notice_status()['status'], 'ambiguous')
 
     def test_filehelper_builtin_title_alias_is_accepted(self):
         desktop, editor, _ = make_app()

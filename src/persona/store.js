@@ -8,6 +8,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { IDENTITY_FIELDS } = require('./profile');
 const { upgradeLegacyPersona } = require('./legacy');
+// 只依赖配置补丁的底层写入模块，不反向 require configPatch（打破 M-10 的循环）。
+const { saveConfigPatch } = require('../infra/configWriter');
 
 const FILE_NAME = 'persona.json';
 
@@ -101,7 +103,6 @@ function save(config, patch) {
   }
   if (Object.keys(configPatch).length) {
     try {
-      const { saveConfigPatch } = require('../infra/configPatch');
       saveConfigPatch(config, configPatch);
     } catch (err) { throw new Error('配置写入失败，部分设置可能已更改：' + err.message); }
   }
@@ -207,7 +208,6 @@ function clear(config) {
     if (DEFAULTS[key] !== undefined) back[dotted] = DEFAULTS[key];
   }
   try {
-    const { saveConfigPatch } = require('../infra/configPatch');
     saveConfigPatch(config, back);
   } catch {
     for (const [dotted, value] of Object.entries(back)) {
@@ -228,7 +228,9 @@ function clear(config) {
 function apply(config, data) {
   data = upgradeLegacyPersona(data || {});
   if (!config.persona) config.persona = {};
-  config.persona.emojiLevel = data.emoji || '';
+  // 只保存了人设正文、没有 emoji 档位的存档（或只改其他项的调用）不能抹掉当前档位；
+  // 显式传空串才是清空，随后由表达层按默认「正常」处理。
+  if (data.emoji !== undefined) config.persona.emojiLevel = data.emoji || '';
 
   if (!config.group) config.group = {};
   // 归属 config.json 的键：老版本存过就搬一次（只搬 config.json 里没写过的），
@@ -241,7 +243,6 @@ function apply(config, data) {
   }
   if (Object.keys(legacy).length) {
     try {
-      const { saveConfigPatch } = require('../infra/configPatch');
       if (config.readOnly) {
         for (const [dotted, value] of Object.entries(legacy)) {
           const [section, key] = dotted.split('.');
@@ -268,6 +269,9 @@ function apply(config, data) {
 function summary(config) {
   return {
     emoji: config.persona.emojiLevel || '正常',
+    // 主题人设编辑器把 emojiChance 当作可读写字段；原生页从 config.chat 回退，这里给出同一口径，
+    // 否则摘要里没有该键，主题的 get() 会静默省略它。
+    emojiChance: Number(config.chat.emojiChance) || 0,
     privateMaxChars: config.chat.privateMaxChars,
     groupMaxChars: config.chat.groupMaxChars,
     maxBubbles: config.chat.maxBubbles,

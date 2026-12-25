@@ -19,9 +19,10 @@ const AUTO_LIKE_DELAY_MS = 15000;
 const AUTO_LIKE_CONFIDENCE = 0.82;
 const AUTO_LIKE_TIMEOUT_MS = 30000;
 const AUTO_LIKE_CANDIDATES = 12;
+// 自动评论看配图用的解密图片只放在这个子目录，内核只认目录内的绝对路径。
+const AUTO_COMMENT_IMAGE_DIR = 'incoming';
 // 明确不适合点赞的内容：宁可漏赞，也不要在丧事/求助/负面动态下点错。
 const AUTO_LIKE_SKIP_RE = /(去世|讣告|葬礼|追悼|筹款|水滴筹|求助|重病|住院|手术|生病|癌|车祸|事故|离婚|分手|家暴|自杀|抑郁|广告|推广|抽奖|扫码|加微信|代购|团购|优惠|招聘|转发|链接|https?:\/\/)/i;
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function localStamp(ms, tz = '') {
   const n = Number(ms) || 0;
@@ -68,6 +69,7 @@ function readError(code) {
 }
 
 function actionError(code) {
+  if (code === 'background_unavailable') return '后台无法核对微信窗口、动态或编辑框，已停止。请检查微信是否最小化或留有草稿';
   if (code === 'unsupported') return '当前微信依赖不支持朋友圈互动';
   if (code === 'target_not_found') return '没有找到匹配的发布者和正文关键词，请换一段更准确的正文关键词';
   if (code === 'target_mismatch') return '找到的动态与发布者/关键词不完全一致，已放弃操作，避免误点';
@@ -90,7 +92,60 @@ class MomentsService {
     this.state = this.loadState();
     this.autoBusy = false;
     this.autoTimer = null;
+    this.closed = false;
+    this.generation = 0;
+    this._closePromise = null;
+    this._tasks = new Set();
+    this._taskErrors = [];
+    this._autoLikeJobs = new Set();
+    this._timers = new Map();
     this.lastRefresh = { at: 0, ok: true, error: '' };
+  }
+  _assertOpen() {
+    if (this.closed) throw fail('朋友圈服务已关闭', 409);
+  }
+  _currentGeneration(generation) { return !this.closed && generation === this.generation; }
+  _track(task) {
+    this._tasks.add(task);
+    task.then(() => this._tasks.delete(task), err => {
+      this._taskErrors.push(err);
+      this._tasks.delete(task);
+    });
+    return task;
+  }
+  _wait(ms) {
+    if (this.closed) return Promise.resolve();
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { this._timers.delete(timer); resolve(); }, ms);
+      this._timers.set(timer, resolve);
+    });
+  }
+  stop() { return this.close(); }
+  close() {
+    if (this._closePromise) return this._closePromise;
+    this.closed = true;
+    this.generation += 1;
+    const errors = [];
+    try { this.stopAutoRead(); } catch (err) { errors.push(err); }
+    for (const name of this._autoLikeJobs) {
+      try { this.scheduler?.cancel(name); } catch (err) { errors.push(err); }
+    }
+    this._autoLikeJobs.clear();
+    for (const [timer, resolve] of this._timers) { clearTimeout(timer); resolve(); }
+    this._timers.clear();
+    clearTimeout(this.expiry);
+    this.expiry = null;
+    if (this.job && ['queued', 'reading', 'executing'].includes(this.job.status)) {
+      this.job.status = this.job.status === 'executing' ? 'unconfirmed' : 'cancelled';
+      this.job.error = '服务已关闭；已开始的外部动作仍需在微信中确认';
+    }
+    this._closePromise = (async () => {
+      do { await Promise.allSettled([...this._tasks]); } while (this._tasks.size);
+      errors.push(...this._taskErrors);
+      if (errors.length) throw new AggregateError(errors, 'Moments shutdown failed');
+    })();
+    this._closePromise.catch(() => {});
+    return this._closePromise;
   }
   // 只读服务：快照是「最近一次读取」，不写进聊天记忆，也不跨会话注入。
   loadLatest() {
@@ -251,7 +306,11 @@ class MomentsService {
   }
   // 主人问起时，如果快照太旧就触发一次实时读取并等一小会儿；
   // 等不到就继续用旧快照，并在上下文里注明「本轮没读成功」。
-  async ensureFresh({ maxAgeMs = 10 * 60000, waitMs = 9000, account = '' } = {}) {
+  ensureFresh(options = {}) {
+    if (this.closed) return Promise.resolve({ ok: false, error: 'closed' });
+    return this._track(this._ensureFresh(options, this.generation));
+  }
+  async _ensureFresh({ maxAgeMs = 10 * 60000, waitMs = 9000, account = '' } = {}, generation) {
     if (this.latest && this.now() - this.latest.savedAt <= maxAgeMs) return { ok: true, fresh: false };
     if (this.job && this.job.action) return { ok: false, error: 'busy' };
     let id = this.job && ['queued', 'reading'].includes(this.job.status) ? this.job.id : '';
@@ -265,7 +324,8 @@ class MomentsService {
     }
     const deadline = Date.now() + waitMs;
     while (Date.now() < deadline) {
-      await delay(500);
+      await this._wait(500);
+      if (!this._currentGeneration(generation)) return { ok: false, error: 'closed' };
       let state;
       try { state = this.result(id); } catch { return { ok: false, error: 'expired' }; }
       if (state.status === 'done') {
@@ -284,23 +344,32 @@ class MomentsService {
   // 读完后延迟执行，先让启动器把结果拿走，避免自动点赞覆盖掉读取任务。
   scheduleAutoLike(job) {
     const on = Boolean(this.config && this.config.moments && this.config.moments.autoLike === true);
-    if (!on || !this.llm || this.llm.isMock) return;
+    if (this.closed || !on || !this.llm || this.llm.isMock) return;
     if (job.action || job.query.own || job.query.username || job.query.keyword) return;
+    const generation = this.generation;
+    const name = `moments.autoLike:${job.id}`;
+    let timer;
     const run = () => {
-      this.autoLike(job).catch((err) => {
+      this._autoLikeJobs.delete(name);
+      if (timer) this._timers.delete(timer);
+      if (!this._currentGeneration(generation)) return;
+      return this.autoLike(job).catch((err) => {
         this.logger?.warn?.('朋友圈自动点赞失败 type=' + (err && (err.code || err.name) || 'Error'));
       });
     };
     if (this.scheduler) {
       // 每个读取任务一个唯一名字：连续读取时不能互相覆盖待执行的点赞判断。
-      this.scheduler.at(`moments.autoLike:${job.id}`, this.now() + AUTO_LIKE_DELAY_MS, run);
+      this._autoLikeJobs.add(name);
+      this.scheduler.at(name, this.now() + AUTO_LIKE_DELAY_MS, run);
       return;
     }
-    const timer = setTimeout(run, AUTO_LIKE_DELAY_MS);
+    timer = setTimeout(run, AUTO_LIKE_DELAY_MS);
+    this._timers.set(timer, () => {});
     timer.unref?.();
   }
 
-  async judgeLikes(items) {
+  async judgeLikes(items, generation = this.generation) {
+    if (!this._currentGeneration(generation)) return [];
     const candidates = items.slice(0, AUTO_LIKE_CANDIDATES).map((x) => ({
       id: x.id,
       nickname: x.nickname,
@@ -323,6 +392,7 @@ class MomentsService {
       maxTokens: 400,
       thinking: false,
     });
+    if (!this._currentGeneration(generation)) return [];
     const text = String(raw || '');
     const start = text.indexOf('{');
     const end = text.lastIndexOf('}');
@@ -338,27 +408,34 @@ class MomentsService {
       .slice(0, Math.min(5, this.autoLikeLimit()));
   }
 
-  async waitForJob(id, timeoutMs) {
+  async waitForJob(id, timeoutMs, generation = this.generation) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      await delay(1000);
+      await this._wait(1000);
+      if (!this._currentGeneration(generation)) return null;
       try {
         const state = this.result(id);
-        if (['done', 'failed', 'unconfirmed'].includes(state.status)) return state;
+        if (['done', 'failed', 'unconfirmed', 'cancelled'].includes(state.status)) return state;
       } catch { return null; }
     }
     return null;
   }
 
-  async autoLike(job) {
-    if (this.autoBusy || this.autoLikeRemaining() <= 0) return;
-    const items = (job.items || []).filter((x) => x && x.id && !x.own && !x.likedByMe
+  autoLike(job) {
+    if (this.closed) return Promise.resolve();
+    return this._track(this._autoLike(job, this.generation));
+  }
+  async _autoLike(job, generation) {
+    if (!this._currentGeneration(generation) || this.autoBusy || this.autoLikeRemaining() <= 0) return;
+    const items = (job.items || []).filter((x) => x && x.id && x.own !== true && x.own !== null
+      && x.likedByMe !== true && x.likedByMe !== null
       && !this.state.liked.has(x.id) && !this.state.attempted[x.id]
       && String(x.text || '').trim().length >= 6 && !AUTO_LIKE_SKIP_RE.test(x.text || ''));
     if (!items.length) return;
     this.autoBusy = true;
     try {
-      const picks = await this.judgeLikes(items);
+      const picks = await this.judgeLikes(items, generation);
+      if (!this._currentGeneration(generation)) return;
       const byId = new Map(items.map((x) => [x.id, x]));
       const doneIds = new Set();
       let done = 0;
@@ -380,7 +457,8 @@ class MomentsService {
           if (err && err.statusCode === 409) break;
           continue;
         }
-        const final = await this.waitForJob(queued.id, AUTO_LIKE_TIMEOUT_MS);
+        const final = await this.waitForJob(queued.id, AUTO_LIKE_TIMEOUT_MS, generation);
+        if (!this._currentGeneration(generation)) return;
         // 不管成功失败都记一次，绝不自动重试：点赞按钮再点一次可能变成取消。
         this.markAttempt(item.id);
         if (final && final.status === 'unconfirmed') {
@@ -393,6 +471,7 @@ class MomentsService {
       }
       this.logger?.info?.(`朋友圈自动点赞：候选=${items.length} 选中=${picks.length} 执行=${done}`);
     } catch (err) {
+      this._taskErrors.push(err);
       this.logger?.warn?.('朋友圈自动点赞失败 type=' + (err && (err.code || err.name) || 'Error'));
     } finally {
       this.autoBusy = false;
@@ -401,10 +480,18 @@ class MomentsService {
 
   // 可选的定时读取由服务自己管理，设置接口改完可以立即重排，不用重启内核。
   startAutoRead() {
-    this.stopAutoRead();
+    if (this.closed) return;
     const hours = Number(this.config && this.config.moments && this.config.moments.autoReadEveryHours) || 0;
-    if (hours <= 0) return;
+    if (hours <= 0) { this.stopAutoRead(); this.autoReadHours = 0; return; }
+    // 配置热重载会反复走到这里。以前每次都先取消再重排，几小时的定时永远从「现在」
+    // 重新开始，一次都跑不到。间隔没变且任务还在时什么都不做。
+    const scheduled = Boolean(this.scheduler && this.scheduler.jobs
+      && typeof this.scheduler.jobs.has === 'function' && this.scheduler.jobs.has('moments.autoRead'));
+    if (this.autoReadHours === hours && scheduled) return;
+    this.stopAutoRead();
+    const generation = this.generation;
     const run = () => {
+      if (!this._currentGeneration(generation)) return;
       // 夜间不自动翻朋友圈，避免无人运行时半夜操作微信窗口。
       const hour = time.hourOfDay(this.now(), time.resolveTimeZone(this.config));
       if (hour >= 0 && hour < 7) return;
@@ -414,6 +501,7 @@ class MomentsService {
     };
     if (this.scheduler) {
       this.scheduler.every('moments.autoRead', hours * 3600 * 1000, run);
+      this.autoReadHours = hours;
       return;
     }
     const timer = setInterval(run, hours * 3600 * 1000);
@@ -421,9 +509,10 @@ class MomentsService {
     this.autoTimer = timer;
   }
   stopAutoRead() {
-    if (this.scheduler) this.scheduler.cancel('moments.autoRead');
-    if (this.autoTimer) clearInterval(this.autoTimer);
-    this.autoTimer = null;
+    try { this.scheduler?.cancel('moments.autoRead'); } finally {
+      if (this.autoTimer) clearInterval(this.autoTimer);
+      this.autoTimer = null;
+    }
   }
   snapshot() {
     if (!this.latest) return null;
@@ -433,7 +522,8 @@ class MomentsService {
     const job = this.job;
     if (job && this.now() - job.at > JOB_TTL_MS) this.job = null;
     if (!this.job || job.id !== id) throw fail('任务已失效，请重新发起', 404);
-    if (job.pluginId && ['queued', 'reading'].includes(job.status) && !this.pluginTaskAllowed(job)) {
+    if (['queued', 'reading'].includes(job.status)
+      && (!this.pluginTaskAllowed(job) || (job.autoCommentAllowed && !job.autoCommentAllowed()))) {
       this.cancelUnauthorized(job);
     }
     const started = job.startedAt || job.at;
@@ -455,7 +545,9 @@ class MomentsService {
     } catch (err) { if (err.statusCode !== 404) throw err; }
   }
   start(extra, account, authorization = null) {
+    this._assertOpen();
     this.job = {
+      generation: this.generation,
       id: randomUUID(), at: this.now(), startedAt: 0, status: 'queued', error: '',
       items: [], account: '', expectedAccount: clean(account, 120), ...extra,
     };
@@ -474,18 +566,66 @@ class MomentsService {
     this.expiry.unref?.();
     return this.result(this.job.id);
   }
+  // 评论任务共用桥接单任务锁，原始评论只交还给助手，不写入通用快照或插件结果。
+  commentTask(action, query, allowed) {
+    this._assertOpen();
+    return this._track(this._commentTask(action, query, allowed, this.generation));
+  }
+  async _commentTask(action, query, allowed, generation) {
+    const read = action === 'comments_read';
+    try { this.idle(); } catch (err) {
+      if (read) throw err;
+      return 'failed';
+    }
+    if (!allowed()) return 'failed';
+    this.start({ action, query, commentAllowed: allowed }, query.account);
+    const job = this.job;
+    while (['queued', 'reading', 'executing'].includes(job.status)) {
+      await this._wait(200);
+      if (!this._currentGeneration(generation)) break;
+      if (!['queued', 'reading', 'executing'].includes(job.status)) break;
+      this.current(job.id);
+      if (job.status !== 'executing' && !allowed()) job.status = 'cancelled';
+    }
+    if (read) {
+      if (job.status !== 'done') throw fail('评论读取未完成', 409);
+      const items = job.comments;
+      delete job.comments;
+      return items;
+    }
+    return job.status === 'done' ? 'sent' : job.status === 'unconfirmed' ? 'uncertain' : 'failed';
+  }
   request(body = {}, authorization = null) {
+    this._assertOpen();
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw fail('读取参数格式无效');
     this.idle();
     const limit = body.limit === undefined ? 20 : Number(body.limit);
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw fail('读取条数应为 1～50');
-    const out = this.start({
-      query: { limit, keyword: clean(body.keyword, 100), username: clean(body.username, 120), own: body.own === true },
-    }, body.account, authorization);
+    const query = { limit, keyword: clean(body.keyword, 100), username: clean(body.username, 120), own: body.own === true };
+    // 自动评论要看配图：只有宿主自己的读取任务才让桥接解一张本地缓存图。
+    // 插件发起的读取不带这两个字段，否则插件能指定 imageDir 让桥接往任意目录写图片。
+    // 按关键词/发布者筛选过的读取只给主人查旧动态，不当作「刷到新动态」去评论。
+    const filtered = Boolean(query.keyword || query.username || query.own);
+    if (!authorization && this.autoCommentEnabled() && !filtered) {
+      Object.assign(query, { withImage: true, imageDir: path.join(this.dir, AUTO_COMMENT_IMAGE_DIR) });
+    }
+    const out = this.start({ query }, body.account, authorization);
     this.logger?.debug?.(`[moments] request id=${out.id} limit=${limit} own=${body.own === true} accountBound=${Boolean(out.expectedAccount)}`);
     return out;
   }
+  autoCommentEnabled() {
+    return Boolean(this.dir && this.config && this.config.moments && this.config.moments.autoComment === true);
+  }
+  // 桥接解出的配图路径只接受 incoming 目录内的绝对路径，其它一律丢弃。
+  imageFileOf(value) {
+    const raw = clean(value, 400);
+    if (!raw || !this.dir || !path.isAbsolute(raw)) return '';
+    const base = path.resolve(path.join(this.dir, AUTO_COMMENT_IMAGE_DIR));
+    const abs = path.resolve(raw);
+    return abs.startsWith(base + path.sep) ? abs : '';
+  }
   claim(account, confirmedAccount = '') {
+    this._assertOpen();
     if (!account || !this.job) return null;
     if (this.now() - this.job.at > JOB_TTL_MS) { this.job = null; return null; }
     const job = this.current(this.job.id);
@@ -504,18 +644,24 @@ class MomentsService {
       }
     }
     // 双开时两个桥接都会轮询；如果启动器点名了账号，其他账号不能把任务领走。
+    if (job.commentAllowed && (claimed !== confirmed || !job.commentAllowed())) return null;
+    if (job.autoCommentAllowed && claimed !== confirmed) return null;
     if (job.expectedAccount && claimed !== job.expectedAccount) return null;
     job.status = 'reading';
     job.account = claimed;
     job.startedAt = this.now();
     this.logger?.debug?.(`[moments] claim id=${job.id} action=${job.action || 'read'}`);
-    return { id: job.id, query: job.query, action: job.action || 'read' };
+    const query = job.autoCommentAllowed ? { ...job.query, autoComment: true } : job.query;
+    return { id: job.id, query, action: job.action || 'read' };
   }
   begin(id, account, confirmedAccount = '') {
+    this._assertOpen();
     const job = this.current(id);
     const claimed = clean(account, 120);
     const confirmed = clean(confirmedAccount, 120);
-    const authorized = this.pluginTaskAllowed(job);
+    const authorized = this.pluginTaskAllowed(job)
+      && (!job.autoCommentAllowed || (claimed === confirmed && job.autoCommentAllowed()))
+      && (!job.commentAllowed || (claimed === confirmed && job.commentAllowed()));
     const accountCurrent = !job.pluginId || Boolean(confirmed && claimed === confirmed);
     if (!authorized || (job.pluginId && accountCurrent && claimed && claimed !== job.account)) {
       this.cancelUnauthorized(job);
@@ -530,6 +676,7 @@ class MomentsService {
     return { ok: true, allowed, status: job.status, error: job.error };
   }
   action(body = {}, authorization = null) {
+    this._assertOpen();
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw fail('互动参数格式无效');
     if (!['like', 'unlike', 'comment', 'reply'].includes(body.action)) throw fail('不支持的朋友圈操作');
     const publisher = clean(body.publisher, 120), keyword = clean(body.keyword, 100);
@@ -540,17 +687,30 @@ class MomentsService {
     this.idle();
     return this.start({
       action: body.action,
+      autoCommentAllowed: authorization?.autoCommentAllowed,
       query: { publisher, keyword, content, replyTo },
     }, body.account, authorization);
   }
   complete(body = {}) {
+    this._assertOpen();
     if (!body || typeof body !== 'object') throw fail('朋友圈结果格式无效');
     const job = this.current(body.id);
+    if (!this._currentGeneration(job.generation)) throw fail('任务已失效，拒绝写入结果', 409);
     if (!['reading', 'executing'].includes(job.status) || clean(body.account, 120) !== job.account) {
       throw fail('任务或账号已变化，拒绝写入结果', 409);
     }
     if (job.status === 'reading' && body.performed !== true && !this.pluginTaskAllowed(job)) {
       this.cancelUnauthorized(job);
+      return this.result(job.id);
+    }
+    if (job.commentAllowed) {
+      if (job.action === 'comments_read') {
+        job.status = !body.error && Array.isArray(body.items) ? 'done' : 'failed';
+        if (job.status === 'done') job.comments = body.items.slice(0, job.query.limit);
+      } else {
+        const confirmed = job.status === 'executing' && body.status === 'sent' && !body.error;
+        job.status = confirmed ? 'done' : body.status === 'failed' ? 'failed' : 'unconfirmed';
+      }
       return this.result(job.id);
     }
     if (body.error) {
@@ -562,19 +722,31 @@ class MomentsService {
       job.error = body.performed === true ? '已执行界面操作，未核验微信服务器结果，请在微信中确认；不要重复点击。' : '操作未完成，请在微信中检查目标动态和可能留下的评论草稿。';
     } else {
       if (!Array.isArray(body.items)) throw fail('朋友圈结果格式无效');
-      job.items = body.items.slice(0, job.query.limit).filter(x => x && typeof x === 'object').map(x => ({
-        id: clean(x.id, 120), nickname: clean(x.nickname, 120),
-        text: cleanText(x.text, 6000), create_time: Number.isFinite(Number(x.create_time)) ? Number(x.create_time) : 0,
-        imageCount: Math.max(0, Math.min(100, Number(x.imageCount) || 0)),
-        videoCount: Math.max(0, Math.min(100, Number(x.videoCount) || 0)),
-        // 自动点赞要跳过自己的动态和已经点过赞的动态；这两个布尔值不能在这一层丢掉，
-        // 否则 autoLike() 里的 !own / !likedByMe 永远看到 undefined。
-        own: x.own === true,
-        likedByMe: x.likedByMe === true,
-      }));
+      const images = {};
+      job.items = body.items.slice(0, job.query.limit).filter(x => x && typeof x === 'object').map(x => {
+        const imageFile = this.imageFileOf(x.imageFile);
+        const id = clean(x.id, 120);
+        // 配图路径只留在内存里的这份任务上：latest.json 会长期落盘，不该带上本机图片路径。
+        if (imageFile && id) images[id] = imageFile;
+        return {
+          id, nickname: clean(x.nickname, 120),
+          text: cleanText(x.text, 6000), create_time: Number.isFinite(Number(x.create_time)) ? Number(x.create_time) : 0,
+          imageCount: Math.max(0, Math.min(100, Number(x.imageCount) || 0)),
+          videoCount: Math.max(0, Math.min(100, Number(x.videoCount) || 0)),
+          // 自动点赞要跳过自己的动态和已经点过赞的动态；这两个布尔值不能在这一层丢掉，
+          // 否则 autoLike() 里的 !own / !likedByMe 永远看到 undefined。
+          own: x.own === true ? true : x.own === false ? false : null,
+          likedByMe: x.likedByMe === true ? true : x.likedByMe === false ? false : null,
+          // 自动评论同样不能在已经留言过的动态下再发一条（状态文件丢失、或主人手动评过）。
+          commentedByMe: x.commentedByMe === true ? true : x.commentedByMe === false ? false : null,
+        };
+      });
+      job.images = images;
       job.status = 'done';
       this.saveLatest(job);
       this.scheduleAutoLike(job);
+      // 自动评论挂在读取完成之后（app.js 注入），它的异常不能影响读取结果本身。
+      try { this.onReadComplete?.(job); } catch { /* 评论区调度失败不影响读取 */ }
     }
     this.logger?.debug?.(`[moments] complete id=${job.id} action=${job.action || 'read'} status=${job.status} items=${job.items.length}`);
     return this.result(job.id);

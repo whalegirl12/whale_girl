@@ -6,8 +6,13 @@ wechatauto_logs/
 backup/
 wechatauto_db/
 
-# 包内自带的 Node + Python 运行时（发行包用，不入库；setup-runtime.ps1 装出来的）
-runtime/
+# Windows 便携运行库随仓库提交；只排除构建缓存和历史运行库
+/runtime/wheelhouse/
+/runtime/dotnet/
+/runtime/vb-cable/
+/runtime/.built
+/runtime/.temp/
+/runtime/.uv-cache/
 
 # 依赖 / 缓存
 node_modules/
@@ -59,8 +64,7 @@ plugin-market-private-key.pem
 tests/launcher/**/bin/
 tests/launcher/**/obj/
 
-# 便携运行环境随发行包提供，不提交 Python 依赖及运行时缓存
-runtime/
+
 
 # 本机备份与新增语音功能测试产物，不上传 GitHub
 /backup/
@@ -78,3 +82,12 @@ promo-video/
 # Docker Compose 本地设置
 /.env
 /installer/linux/docker/.env
+
+# CPython 标准库压缩包是运行所需文件
+!/runtime/python/python312.zip
+
+# pip 生成的命令行入口包含准备机器的绝对路径，桥接不使用它们
+/runtime/python/Scripts/
+
+# .pyd 是原生扩展，不属于应忽略的 Python 字节码
+!/runtime/**/*.pyd

@@ -201,3 +201,96 @@ test('搜索阶段被取消时按取消收尾，不回退也不继续生成', as
   assert.deepEqual(result, { action: 'ignore', reason: 'cancelled' });
   assert.equal(fallback.mock.callCount(), 0);
 });
+
+
+test('Agent 时效统计强制预搜索：真实搜索入口直接按 force 检索，不先调用路由 LLM', async t => {
+  const { bot, message } = fixture(t, false);
+  bot.llm.supportsAgentTools = () => true;
+  bot.plugins.supports = () => false;
+  const websearch = require('../src/adapters/websearch');
+  const { result } = require('../src/core/search/result');
+  const provider = t.mock.method(websearch, 'searchResult', async () => result([{
+    title: '2026 销量', snippet: '2026销量榜证据', url: 'https://example.test/sales', provider: 'fixture',
+  }]));
+  let routerCalls = 0;
+  const complete = bot.llm.complete;
+  bot.llm.complete = async options => { routerCalls += 1; return complete.call(bot.llm, options); };
+  const search = t.mock.method(searchService, 'search');
+  const decision = await bot.decide({ ...message, text: '今年最新款的销量是多少' });
+  assert.equal(decision.action, 'reply');
+  assert.equal(search.mock.callCount(), 1);
+  const args = search.mock.calls[0].arguments[0];
+  assert.equal(args.force, true, '强制预搜索必须把 force 传给搜索入口');
+  assert.equal(args.selectedRoute, undefined);
+  assert.equal(routerCalls, 0, '强制预搜索不能先花一次路由 LLM 调用');
+  assert.equal(provider.mock.callCount(), 1);
+  assert.match(decision.msg.webText, /2026销量榜证据/);
+  // 联网关闭时不强制预搜索，也不会多调用一次搜索。
+  bot.config.agentTools.webSearch = false;
+  await bot.decide({ ...message, msgId: 'second', text: '今年销量排名有哪些' });
+  assert.equal(search.mock.callCount(), 1);
+});
+
+test('搜索插件失败后的内置回退透传本轮 signal，普通路径不被强制搜索', async t => {
+  const { bot, message } = fixture(t, false);
+  bot.llm.supportsAgentTools = () => true;
+  t.mock.method(bot.pluginRuntime, 'installed', () => [
+    { id: 'broken-search', provides: { 'chat.search@1': { mode: 'replace', scope: 'all' } }, settings: {} },
+  ]);
+  t.mock.method(bot.pluginRuntime, 'invoke', async () => {
+    throw Object.assign(new Error('search plugin failed'), { code: 'plugin_error' });
+  });
+  const websearch = require('../src/adapters/websearch');
+  const { result } = require('../src/core/search/result');
+  t.mock.method(websearch, 'searchResult', async () => result([{
+    title: '回退证据', snippet: 'BUILTIN_FORCE 销量证据', url: 'https://example.test/fallback', provider: 'fixture',
+  }]));
+  const search = t.mock.method(searchService, 'search');
+  const controller = new AbortController();
+  const decision = await bot.decide({ ...message, text: '今年最新款的销量是多少' }, { signal: controller.signal });
+  assert.equal(decision.action, 'reply');
+  assert.equal(search.mock.callCount(), 1);
+  // 插件接管 chat.search@1 时聊天不走 Agent 预搜索，回退内置只是普通路径，不能顺手强制搜索。
+  assert.equal(search.mock.calls[0].arguments[0].force, false);
+  assert.equal(search.mock.calls[0].arguments[0].signal, controller.signal);
+  assert.match(decision.msg.webText, /BUILTIN_FORCE/);
+});
+
+test('非强制普通路径的内置搜索不传 force，但透传本轮 signal', async t => {
+  const { bot, message } = fixture(t, false);
+  const controller = new AbortController();
+  const search = t.mock.method(searchService, 'search', async () => ({
+    status: 'skipped', reason: 'router_not_needed', text: '', items: [],
+  }));
+  const decision = await bot.decide(message, { signal: controller.signal });
+  assert.equal(decision.action, 'reply');
+  assert.equal(search.mock.callCount(), 1);
+  const args = search.mock.calls[0].arguments[0];
+  assert.equal(args.force, false, '普通路径不能被意外强制搜索');
+  assert.equal(args.signal, controller.signal);
+});
+
+test('内置搜索链路透传本轮 signal：取消后按 cancelled 收尾且不继续生成', async t => {
+  const { bot, message } = fixture(t, false);
+  const controller = new AbortController();
+  let seenSignal;
+  const search = t.mock.method(searchService, 'search', async args => {
+    seenSignal = args.signal;
+    return new Promise((_resolve, reject) => {
+      args.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { code: 'aborted' })), { once: true });
+    });
+  });
+  let generated = 0;
+  const complete = bot.llm.complete;
+  bot.llm.complete = async options => { generated += 1; return complete.call(bot.llm, options); };
+  const pending = bot.handle(message, { signal: controller.signal });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(seenSignal, '宿主内置搜索应收到本轮 signal');
+  assert.equal(seenSignal.aborted, false);
+  controller.abort();
+  const result = await pending;
+  assert.deepEqual(result, { action: 'ignore', reason: 'cancelled' });
+  assert.equal(seenSignal.aborted, true);
+  assert.equal(search.mock.callCount(), 1, '取消后不能回退重试内置搜索');
+  assert.equal(generated, 0, '取消后不能继续调用聊天模型生成');
+});

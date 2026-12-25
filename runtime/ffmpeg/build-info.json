@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "version": "9.1",
+  "source": {
+    "archive": "ffmpeg-9.1.tar.xz",
+    "official_url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+    "size": 12557532,
+    "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
+    "license": "LGPL-2.1-or-later"
+  },
+  "configureArgs": [
+    "--target-os=mingw32",
+    "--arch=x86_64",
+    "--cross-prefix=x86_64-w64-mingw32-",
+    "--enable-static",
+    "--disable-shared",
+    "--disable-gpl",
+    "--disable-version3",
+    "--disable-nonfree",
+    "--disable-autodetect",
+    "--disable-x86asm",
+    "--disable-everything",
+    "--disable-network",
+    "--disable-avdevice",
+    "--disable-doc",
+    "--disable-debug",
+    "--disable-ffplay",
+    "--disable-ffprobe",
+    "--enable-ffmpeg",
+    "--enable-protocol=file",
+    "--enable-demuxer=hevc",
+    "--enable-parser=hevc",
+    "--enable-decoder=hevc",
+    "--enable-encoder=mjpeg",
+    "--enable-muxer=image2",
+    "--enable-swscale",
+    "--enable-filter=scale,format",
+    "--extra-ldflags=-static"
+  ],
+  "toolchain": "x86_64-w64-mingw32-gcc (GCC) 13-win32",
+  "buildJobs": 4,
+  "executable": {
+    "file": "ffmpeg.exe",
+    "size": 5130752,
+    "sha256": "78e3d828674012c84478cf8955183c1821a2b9fcbb3326c097488cc13e56ff24",
+    "machine": "x64",
+    "imports": [
+      "bcrypt.dll",
+      "KERNEL32.dll",
+      "msvcrt.dll",
+      "SHELL32.dll"
+    ]
+  }
+}

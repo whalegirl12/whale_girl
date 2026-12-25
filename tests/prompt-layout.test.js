@@ -4,7 +4,7 @@
  * 提示词「块 + 位置」的回归测试。
  *
  * 背景：DeepSeek 的前缀缓存要求完整匹配一个缓存前缀单元，system 在最前面，
- * 改一个字符后面全部重算。以前 system 里塞了时间、心情、说话人、@名单、字数、梗、
+ * 改一个字符后面全部重算。以前 system 里塞了时间、说话人、@名单、字数、梗、
  * 联网资料、动作账本，群里换个人说话 system 就变一次，私聊每分钟也变一次。
  *
  * 这里锁三件事：
@@ -71,9 +71,10 @@ test('system 里只有静态块：说话人/字数/@/联网/链接/动作账本�
     assert.ok(!parts.system.includes(leaking), `system 里不该出现「${leaking}」：那是每轮会变的内容`);
   }
   for (const expected of ['最多约', '当前上下文参与者', '刚联网搜到的资料', '对方发的链接',
-    '最近做过的事', '学这个群说话']) {
+    '最近做过的事']) {
     assert.ok(parts.tail.includes(expected), `尾部应该带上「${expected}」`);
   }
+  assert.doesNotMatch(parts.prompt, /学这个群说话|模仿群友|群平均每句/);
   assert.ok(!parts.system.includes('阿螈'), 'system 里不该出现这条消息的说话人');
   assert.match(parts.prompt, /阿螈/, '拼装后的提示词里当然要有说话人');
 });
@@ -154,4 +155,17 @@ test('提示词始终将本轮状态放在尾部 user 消息', () => {
   const parts = persona.buildPromptParts({ config: config(), msg: privateMsg({ text: '在吗' }), now: NOW });
   assert.ok(parts.tail.startsWith('【本轮状态】'));
   assert.doesNotMatch(parts.system, /【本轮状态】/);
+});
+
+
+test('自定义人格不按主人身份注入亲疏语气，保留身份事实', () => {
+  const cfg = config({ persona: { customPrompt: '你是一位严谨的学者。' } });
+  for (const chatType of ['private', 'group']) {
+    for (const isMaster of [true, false]) {
+      const parts = assemblePrompt({ config: cfg, msg: { ...groupMsg(), chatType, isMaster }, now: NOW });
+      assert.doesNotMatch(parts.prompt, /稍亲近|按朋友\/群友正常交流|保持关系边界|不因身份而冷落|不必每句撒娇/);
+      assert.match(parts.prompt, /你是一位严谨的学者/);
+      assert.match(parts.prompt, isMaster ? /当前发言者是已认证的主人/ : /当前发言者不是主人/);
+    }
+  }
 });

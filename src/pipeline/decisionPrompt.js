@@ -21,23 +21,6 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
     const groupParticipants = isGroup
       ? [...new Set(history.filter((m) => m.role === 'user' && m.name).map((m) => String(m.name)))].slice(-16)
       : [];
-    // 群聊风格：从最近消息估计群友的句子长度和常用梗，让她跟着学
-    let groupStyleText = '';
-    if (isGroup) {
-      try {
-        const terms = persona.slangTerms ? persona.slangTerms(bot.config) : [];
-        const others = history.filter((m) => m.role !== 'assistant' && m.text).slice(-30);
-        const avg = others.length ? Math.round(others.reduce((n, m) => n + String(m.text).length, 0) / others.length) : 0;
-        const joined = others.map((m) => String(m.text)).join(' ');
-        const hits = terms
-          .map((t) => [t, joined.split(t).length - 1])
-          .filter((pair) => pair[1] > 0)
-          .sort((a, b) => b[1] - a[1])
-          .slice(0, 3)
-          .map((pair) => pair[0]);
-        if (avg) groupStyleText = `这个群平均每句约 ${avg} 个字${hits.length ? '，最近常用：' + hits.join('、') : ''}。`;
-      } catch { /* ignore */ }
-    }
     // 旧版对喷状态（fight/fightDirty/fightOnMaster/fightTarget）已删除：
     // 被骂不再触发最大火力提示、靶子点名或强制回怼。
 
@@ -55,7 +38,7 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
     // 这一轮的环境 / 桥接状态：
     //   envBlock 是稳定信息（系统、时区、所在地），跟着静态块进 system，逐字节不变；
     //   bridgeLine 每轮都可能变（掉线/恢复），塞进「本轮状态」的尾部，不打碎前缀缓存。
-    const envBlock = envInfo.systemBlock(bot.config, bot.version);
+    const envBlock = envInfo.systemBlock(bot.config, bot.version, { locationProbe: bot.locationProbe });
     const turnState = { envBlock, bridgeLine: envInfo.bridgeLine(msg) };
 
     // 动作账本也是记忆的一部分：读不出来就不带，别把整条回复拖死
@@ -66,16 +49,14 @@ function createPromptStage({ persona, features, envInfo, memoryBudget, momentsIn
     const wantsTools = useAgent === undefined ? chatAgentTools.eligible(bot) : useAgent === true;
     const toolsBlock = wantsTools ? chatAgentTools.brief(bot, msg) : '';
     // 提示词拆成两块：system 只放静态人设/规则/日期，尾部放这一轮会变的东西
-    // （心情、说话人、字数、@、梗、联网资料、动作账本……），前缀缓存才不会被每轮打断。
+    // （说话人、字数、@、梗、联网资料、动作账本……），前缀缓存才不会被每轮打断。
     const promptParts = persona.buildPromptParts({
       config: bot.config,
       msg: { ...msg, stickerContext: historyForTurns.slice(-4).map(m => String(m.text || '').slice(-160)).join('\n'),
-        senderName: displayName, chatTitle: msg.chatTitle || session.title, isMaster, atMe, addressedToBot: Boolean(atMe || msg.replyToBot), mentionedNames, groupParticipants, linkText, groupStyleText, voiceRequested, replyToName: msg.replyToName, ts: nowMs },
+        senderName: displayName, chatTitle: msg.chatTitle || session.title, isMaster, atMe, addressedToBot: Boolean(atMe || msg.replyToBot), mentionedNames, groupParticipants, linkText, voiceRequested, replyToName: msg.replyToName, ts: nowMs },
       profile,
       // 记忆不再进 system：人物卡/事件/摘要统一放最后一条 user 消息（mem.block）
       notes: [],
-      noteReminders: [],
-      sessionSummary: '',
       // 外部动作账本：她做过什么（发表情包、交给桥接、读链接、联网），
       // 不塞进去她就永远不知道自己的副作用，只能编。
       events: recentEvents,

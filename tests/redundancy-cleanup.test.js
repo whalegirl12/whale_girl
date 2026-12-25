@@ -86,7 +86,7 @@ test('坏快照和 full 空增量仍按旧规则恢复，不把容错合并成�
   assert.deepEqual(readLegacyStore(file), {});
 });
 
-test('群聊实际提示词能拿到词库词条，私聊不附加群风格', async t => {
+test('词库仍可读取，群聊和私聊均不附加模仿群友指令', async t => {
   const dir = fixture(t);
   fs.writeFileSync(path.join(dir, 'slang.txt'), '# 注释不算词条\n咕噜咕噜｜测试词条\n小海藻｜另一个词条\n');
   const config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
@@ -104,7 +104,7 @@ test('群聊实际提示词能拿到词库词条，私聊不附加群风格', as
     await bot.decide(msg);
     const group = await bot.decide({ ...msg, text: '@鲸鲸 咕噜咕噜', atMe: true });
     assert.equal(group.action, 'reply');
-    assert.match(group.tail, /最近常用：咕噜咕噜/);
+    assert.doesNotMatch(group.tail, /最近常用：|学这个群说话|模仿群友|群平均每句/);
     const privateReply = await bot.decide({ ...msg, chatId: 'test-private', chatType: 'private', text: '你好' });
     assert.equal(privateReply.action, 'reply');
     assert.doesNotMatch(privateReply.tail, /学这个群说话/);

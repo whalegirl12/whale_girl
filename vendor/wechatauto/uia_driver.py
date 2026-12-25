@@ -352,6 +352,8 @@ class WeChatUIA:
         ``ensure_window``，把 ``quick_send`` 整个打断（用户实测崩在 198MB DLL 的
         扫描循环里）。KeyboardInterrupt 属于 BaseException，不在此列，照常中断。
         """
+        if not _acc.hot_activate_enabled():
+            return False
         ok = False
         candidates = self._candidate_hwnds()
         if not candidates and getattr(self, 'hwnd', None) is not None:
@@ -641,6 +643,8 @@ class WeChatUIA:
         """
         if not force and self._find_main() is not None:
             return True
+        if not _acc.hot_activate_enabled():
+            return False
         scan = {}
         if not self._candidate_hwnds(scan):
             self._warn_gate_blocked(scan)
@@ -669,6 +673,9 @@ class WeChatUIA:
             return True
         self._win = None
         if not wake:
+            return False
+        # 关掉热激活后不会再有树物化，别白等 _wait_main 的十几秒，直接让调用方降级
+        if not _acc.hot_activate_enabled():
             return False
         try:
             if self._login_window() is not None:
@@ -766,6 +773,16 @@ class WeChatUIA:
         except Exception:
             pass
 
+    def _double_click(self) -> None:
+        """按当前节奏对 100 ms 基准间隔取一次倍率，包含首次按住的时间。"""
+        interval = 0.1 * rhythm.spread(*rhythm.profile().nap)
+        second_down = time.perf_counter() + interval
+        self._left_click()
+        remaining = second_down - time.perf_counter()
+        if remaining > 0:
+            time.sleep(remaining)
+        self._left_click()
+
     @staticmethod
     def _right_click() -> None:
         try:
@@ -832,13 +849,15 @@ class WeChatUIA:
         if saved:
             time.sleep(0.05)
 
-    def _click_at(self, x: int, y: int, right: bool = False) -> None:
+    def _click_at(self, x: int, y: int, right: bool = False, *, double: bool = False) -> None:
         self._set_cursor(x, y)
         rhythm.nap(0.12)
         saved = self._clear_transparent(x, y)
         try:
             if right:
                 self._right_click()
+            elif double:
+                self._double_click()
             else:
                 self._left_click()
         finally:

@@ -69,4 +69,12 @@ test('CI 并行执行 Node、Python 与 Flutter，并由原有必需检查汇总
   assert.match(gate, /needs: \[checks\]/);
   assert.match(gate, /if: always\(\)/);
   assert.match(gate, /needs\.checks\.result \}\}" != "success"[^]+exit 1/);
+  assert.doesNotMatch(gate, /needs\.ffmpeg/);
+});
+
+test('PR 改动检测使用浅克隆中实际检出的合并基线', () => {
+  const workflow = fs.readFileSync(path.join(__dirname, '..', '.github/workflows/tests.yml'), 'utf8');
+  assert.match(workflow, /fetch-depth:.*2/);
+  assert.match(workflow, /git diff --name-only HEAD\^1 HEAD/);
+  assert.doesNotMatch(workflow, /git diff --name-only \$\{\{ github\.event\.pull_request\.base\.sha/);
 });

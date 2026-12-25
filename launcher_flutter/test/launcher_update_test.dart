@@ -126,6 +126,21 @@ void main() {
     expect(await setup.readAsBytes(), bytes);
   });
 
+  test('download reports bytes without content length', () async {
+    final messages = <String>[];
+    final client = MockClient.streaming((request, body) async =>
+        http.StreamedResponse(
+            Stream.value(request.url.path.endsWith('.txt')
+                ? utf8.encode('$hash  $name')
+                : bytes),
+            200));
+    addTearDown(client.close);
+    final setup = await WindowsUpdate(release, client).download(messages.add);
+    addTearDown(() => setup.parent.delete(recursive: true));
+    expect(messages, contains('正在连接官方下载源…'));
+    expect(messages.any((m) => m.contains('MB（总大小未知）')), isTrue);
+  });
+
   test('mismatched, conflicting and missing checksums fail closed', () async {
     expect(WindowsUpdate.checksum('$hash  other.exe', name), isNull);
     final other = sha256.convert([0]).toString();

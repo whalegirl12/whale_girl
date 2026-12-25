@@ -1,0 +1,3 @@
+{
+  "format": "whale-plugin/1", "kind": "theme", "id": "html-minimal-theme", "name": "最简 HTML 主题", "author": "Whale Girl", "version": "1.0.1", "minAppVersion": "4.9.0", "description": "以最少 HTML、CSS 和 JavaScript 组成的完整主题。", "entry": "theme.json", "runtime": "theme-runtime"
+}

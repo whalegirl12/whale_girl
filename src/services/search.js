@@ -9,6 +9,8 @@ const { effectiveMaxAgeDays } = require('../core/search/quality');
 const { result, formatResult } = require('../core/search/result');
 const { remaining, errorInfo, report, searchError } = require('../adapters/search/transport');
 const clock = require('../infra/time');
+const temporal = require('../core/search/temporal');
+const lists = require('../adapters/search/lists');
 
 const DOMAINS = { bilibili: 'bilibili.com', weibo: 'weibo.com', toutiao: 'toutiao.com' };
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -86,9 +88,10 @@ async function search({ text = '', history = [], llm, config = {}, now = new Dat
   const finish = value => {
     if (completed) return completed;
     value = filterDates(value);
+    if (value.status === 'ok' && !value.items.length) value = { ...value, status: 'empty', reason: 'no_results' };
     const out = { ...value, requested: { query: String(text).slice(0, 2000), freshness: freshness || '', dateRange: requestedRange || null },
       dateFilter: dateRange ? 'query-and-publishedAt' : '', attempts: [...attempts, ...(value.attempts || [])], staleItems: [...staleItems, ...(value.staleItems || [])], elapsedMs: Date.now() - started };
-    out.text = formatResult(out);
+    out.text = formatResult(out, { maxChars: out.items.some(item => item.contentKind === 'article') ? 14000 : 1400 });
     completed = out;
     say('complete', { status: out.status, reason: out.reason, selected: out.items.length, chars: out.text.length, elapsedMs: out.elapsedMs });
     return out;
@@ -126,8 +129,7 @@ async function search({ text = '', history = [], llm, config = {}, now = new Dat
     let route = selectedRoute || (force
       ? { failed: false, need: true, query: text, kind: 'web', site: '', city: '', timeRange: null, fresh: undefined }
       : { failed: true, need: false });
-    // 只用模型路由决定是否搜索。路由失败、输出损坏或没有查询词都直接跳过，
-    // 不再用关键词猜用户意图。
+    // 普通问题由模型路由，时效统计提问在路由误判时补充必要检索。
     if (!selectedRoute && !force && active()) {
       const routeStarted = Date.now();
       try {
@@ -139,6 +141,9 @@ async function search({ text = '', history = [], llm, config = {}, now = new Dat
       attempts.push({ provider: 'router', status: route.failed ? 'failed' : 'ok', elapsedMs: Date.now() - routeStarted });
     }
     if (!active()) throw searchError(controller.signal.aborted ? 'aborted' : 'deadline_exceeded');
+    if ((!route.need || route.failed) && temporal.requiredSearch(text)) {
+      route = { need: true, kind: 'web', query: text };
+    }
     if (route.failed) return skipped('router_failed');
     if (!route.need) return skipped('router_not_needed');
     if (!String(route.query || '').trim()) return skipped('router_failed');
@@ -151,7 +156,10 @@ async function search({ text = '', history = [], llm, config = {}, now = new Dat
       query: String(route.query).trim().slice(0, 100),
       fresh: route.fresh,
     };
-    let q = intent.query;
+    let q = temporal.anchorYears(intent.query, localDay.year);
+    const years = temporal.requestedYears(temporal.anchorYears(text, localDay.year));
+    if (years.length === 1 && temporal.requestedYears(q).length) q = q.replace(/\b20\d{2}\b/g, years[0]);
+    else if (years.length && !temporal.requestedYears(q).length) q += ' ' + years.join(' ');
     const nativeMode = config.searchPolicy?.mode === 'deepseek-native';
     if (intent.kind === 'time') {
       const out = result([{
@@ -223,11 +231,14 @@ async function search({ text = '', history = [], llm, config = {}, now = new Dat
         return result([], { status: 'failed', reason: info.code });
       });
       api = filterDates(api);
-      if (api?.items?.length) return finish(api);
+      if (api?.items) api = { ...api, items: api.items.filter(item => temporal.matchesYears(q, item)) };
+      if (api?.items?.length) return finish(await lists.enrich(q, api, options(), deps));
     }
     const local = await call('web', () => providers.searchResult(q, { ...options(), limit: 4,
-      maxAgeDays: requestedRange ? Math.max(1, Math.ceil((Date.parse(dayAt(1)) - Date.parse(requestedRange.start)) / 86400000)) : ageDays ?? effectiveMaxAgeDays(`${text} ${q}`, intent.fresh, intent.timeRange) }));
-    return finish(api ? mergeResults(local, api, 4) : local);
+      maxAgeDays: years.length && !requestedRange && !ageDays ? null : requestedRange ? Math.max(1, Math.ceil((Date.parse(dayAt(1)) - Date.parse(requestedRange.start)) / 86400000)) : ageDays ?? effectiveMaxAgeDays(`${text} ${q}`, intent.fresh, intent.timeRange) }));
+    const combined = api ? mergeResults(local, api, 4) : local;
+    if (combined?.items) combined.items = combined.items.filter(item => temporal.matchesYears(q, item));
+    return finish(await lists.enrich(q, combined, options(), deps));
   };
   let timer, abort;
   try {

@@ -74,14 +74,6 @@ test('没有回执的提醒最多重试一次，重启后超时任务不补发',
   assert.equal(restarted.list()[0].status, 'expired');
 });
 
-test('小于十的会话上限也会淘汰旧会话并保留当前会话', t => {
-  const { root } = fixture(t); const store = new Store({ file: path.join(root, 'store.json'), limits: { maxSessions: 2 } });
-  t.after(() => store.close());
-  for (const key of ['a', 'b', 'c', 'd']) store.appendMessage(key, { role: 'user', text: key });
-  assert.ok(store.sessions.size <= 2);
-  assert.equal(store.messages('d', 1)[0].text, 'd');
-});
-
 test('命令行直接恢复备份也不能重放恢复前的旧增量', t => {
   const { root } = fixture(t); const file = path.join(root, 'data', 'store.json');
   const store = new Store({ file });

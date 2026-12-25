@@ -246,7 +246,7 @@ test('silent/muted/plugin and early reminder/dismiss/admin lane precedence remai
     const f = fixture(t);
     const m = message(kind, { atMe: true });
     if (kind === 'admin') {
-      Object.assign(m, { platform: 'wechat', chatType: 'private', senderId: 'fixture-owner', senderName: 'FixtureOwner' });
+      Object.assign(m, { platform: 'wechat', chatType: 'private', senderId: 'fixture-owner', senderName: 'FixtureOwner', contentSource: 'text' });
       f.config.admin.spell = 'fixture-admin-spell';
       const grant = await f.bot.decide(message(kind, { ...m, msgId: '', text: f.config.admin.spell }));
       assert.equal(grant.commandType, 'admin_spell');

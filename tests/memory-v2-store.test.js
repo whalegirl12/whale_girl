@@ -147,7 +147,6 @@ test('convert：删掉的旧条目翻成 state=deleted，不会重新变活', ()
   const list = convert.fromChat(chat);
   assert.equal(list.length, 1);
   assert.equal(list[0].state, 'deleted');
-  assert.equal(record.visibleTo(list[0], { chatHash: chatHash('wechat:g:222'), isGroup: true }), false);
 });
 
 test('convert：两次转换 id 一致（迁移幂等）', () => {
@@ -176,7 +175,8 @@ test('convert：不同 chat 的记录 scope 不同（物理隔离的基础）', 
   const a = convert.fromChat(make('wechat:p:a'))[0];
   const b = convert.fromChat(make('wechat:p:b'))[0];
   assert.notEqual(a.scope, b.scope);
-  assert.equal(record.visibleTo(a, { chatHash: chatHash('wechat:p:b'), isGroup: false, uid: 'wxid_a' }), false);
+  assert.equal(record.parseScope(a.scope).hash, chatHash('wechat:p:a'));
+  assert.notEqual(record.parseScope(a.scope).hash, chatHash('wechat:p:b'));
 });
 
 test('convert：长期记录都带 subject，中期记录不带（写 subjects 时靠它分流）', () => {

@@ -36,6 +36,28 @@
   `backup`、`restore`、`migrate`、配对和控制权命令。
 - `__main__.py`：桥自检和文本发送命令。
 
+## 入站寻址字段
+
+数据库监听（`daemon.py` 的 `database_inbound_payload`）发往 `/webhook/wechat` 的载荷除原有
+`chat_id/chat_type/sender*/text/msg_id/chat_title/local` 外，还带与 Windows 桥接同名的字段：
+
+- `at_me`：群聊正文里 `@` 到 `self_names` 时为 true。`self_names` 来自 `config.json` 的
+  `persona.name` 与 `persona.aliases`（过滤 wxid/账号目录名和广播词）；裸名字不加 `@` 不算，
+  仍由内核的别名叫法清理逻辑判断。
+- `mentioned_names`：`@` 到的其他显示名，排除自己、`所有人`/`全体成员`/`all` 和群名，最多 8 个。
+- `self_names`：上面整理出的本人显示名，私聊也一并下发给内核。
+- `content_source`：仅数据库里的 `文本` 消息标 `text`，其它类型标 `derived`。
+
+私聊不做群聊 `@` 寻址推导（`at_me=false`、`mentioned_names=[]`）。纯函数也支持结构化
+`<atuserlist>`（`source` 参数），但当前数据库快照读取器还没有读取 msgsource 列，生产路径
+只按正文显示名推导。`@` 显示名以 U+2005、空白、标点或行尾结束。
+
+**尚未补齐、待 Linux 实机确认**：`reply_to_bot` / `reply_to_name` / `reply_to_user_id` /
+`reply_body`（需要确认目标版本 SQLite 里引用消息的 `refermsg` 布局与被引用作者字段）
+以及 `pat`。这些字段目前不下发，内核按缺省值（非回复、非拍一拍）处理；`bridge_linux/db.py`
+也尚未解析引用消息的 XML 正文。离线回归见 `tests/test_bridge_linux_inbound.py`、
+`tests/test_bridge_linux_mentions.py` 与跨端契约 `tests/linux-inbound-contract.test.js`。
+
 ## 安全边界
 
 - 不修改 `/opt/wechat`。
@@ -76,7 +98,7 @@
 `scanComplete` 仅表示已读取所有可读映射，不代表所有缓存格式或候选来源均已覆盖。
 `scan.candidateStrategy` 说明当前验证十六进制、已知数据库盐附近及标记附近二进制候选。
 另外，官方客户端二进制 SHA-256 为 `a1ca2063839833af48b15f1f9042399c71425fa37a369a4b50d7010b70fe2018`
-时启用只读 CipherConfig 对象布局（详细依据见 `docs/linux-wcdb-layout.md`）。
+时启用只读 CipherConfig 对象布局（详细依据见 [Linux CipherConfig 只读布局调查](../docs/linux-wcdb-layout.md)）。
 不匹配时报告 `configProfile=unavailable`；对象读取不调用微信函数，不保存原始或解码后的缓冲区。
 盐附近候选逐字节检查，累计最多验证 32768 个；达到上限明确报告，不将形状匹配当作密钥。
 `[vvar]` / `[vvar_vclock]` 特殊内核数据映射不参与扫描；其他读失败按 errno 汇总。

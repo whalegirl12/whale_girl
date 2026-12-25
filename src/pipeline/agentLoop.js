@@ -3,14 +3,26 @@
 const { performance } = require('node:perf_hooks');
 const { isDeepStrictEqual } = require('node:util');
 const { FRIENDLY, LlmError, stripThinking } = require('../llm/client');
+const { parseDsmlToolRequest } = require('./dsmlToolRequest');
 
 const MAX_CALLS = 2;
 const MAX_MS = 45000;
 const MAX_ARGUMENT_BYTES = 8192;
 const MAX_RESULT_BYTES = 4096;
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,128}$/;
+// 错误类别只允许像枚举码的标识符：message / stack / 工具参数可能带聊天正文或密钥，不能进日志。
+const ERROR_CATEGORY = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const agentError = (code, detail, userMessage = FRIENDLY.default) => new LlmError(userMessage, { code, detail });
+
+function errorCategory(err) {
+  try {
+    if (!isObject(err)) return 'unknown';
+    if (typeof err.code === 'string' && ERROR_CATEGORY.test(err.code)) return err.code;
+    if (typeof err.name === 'string' && ERROR_CATEGORY.test(err.name)) return err.name;
+  } catch { /* 异常里的 getter 也可能抛错，诊断日志不能反过来打断工具回合 */ }
+  return 'unknown';
+}
 
 const schemaTypes = {
   object: [isObject, ['properties', 'required', 'additionalProperties']],
@@ -174,12 +186,20 @@ async function runAgentLoop({ llm, system, turns, tools = [], signal, requestCon
     const seen = new Set();
     while (true) {
       const remaining = definitions.length ? budget - seen.size : 0;
-      const { finishReason, message } = (await runStep(() => llm.completeAgent({
+      let { finishReason, message } = (await runStep(() => llm.completeAgent({
         system, turns, continuation: continuation.slice(), tools: definitions, toolChoice: remaining ? 'auto' : 'none',
         signal: controller.signal, requestContext: usageContext,
       }))) || {};
       if (finishReason === 'content_filter' || message?.refusal) {
         throw agentError('refusal', 'agent content_filter');
+      }
+      const dsml = parseDsmlToolRequest(message?.content, finishReason);
+      if (dsml && !message?.tool_calls?.length) {
+        message = { ...message, tool_calls: dsml.map((call, index) => ({
+          id: `dsml_tool_${seen.size}_${index}`, type: 'function',
+          function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+        })) };
+        finishReason = 'tool_calls';
       }
       if (message?.role !== 'assistant' || (message.tool_calls != null && !Array.isArray(message.tool_calls))
         || (message.server_tool_calls != null && (!Array.isArray(message.server_tool_calls) || message.server_tool_calls.length))
@@ -206,19 +226,22 @@ async function runAgentLoop({ llm, system, turns, tools = [], signal, requestCon
       });
       for (const { args, tool, wire } of prepared) {
         seen.add(wire.id);
-        let content, status;
+        let content, status, category;
         try {
           const result = await runStep(() => tool.execute(args, { signal: controller.signal }));
           content = encodeResult(result);
           // returned 只表示执行函数已返回，插件文本可能包含业务错误。
           status = 'returned';
-        } catch {
+        } catch (err) {
           checkActive();
           content = TOOL_FAILED;
           status = 'failed';
+          category = errorCategory(err);
         }
         continuation.push({ role: 'tool', tool_call_id: wire.id, content });
-        logger?.debug?.(`[agent] stage=result tool=${wire.function.name} status=${status}`);
+        // 失败时只补脱敏类别（如 plugin_error / EPERM），返回给模型的内容仍然是通用 tool_failed。
+        logger?.debug?.(`[agent] stage=result tool=${wire.function.name} status=${status}`
+          + (category ? ` code=${category}` : ''));
       }
     }
   } finally {

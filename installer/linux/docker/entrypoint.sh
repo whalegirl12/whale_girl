@@ -18,9 +18,14 @@ install -d -m 0700 "$CONFIG_HOME" "$DATA_HOME" "$RUNTIME_HOME"
 if [ "$(id -u)" -eq 0 ]; then
   PUID=${PUID:-1000}
   PGID=${PGID:-1000}
-  case "$PUID:$PGID" in
-    *[!0-9:]*|0:*|*:0) echo "PUID and PGID must be positive numeric IDs." >&2; exit 1 ;;
-  esac
+  for numeric_id in "$PUID" "$PGID"; do
+    case "$numeric_id" in
+      0*|*[!0-9]*)
+        echo "PUID and PGID must be positive decimal IDs without leading zeros." >&2
+        exit 1
+        ;;
+    esac
+  done
   if ! getent group "$PGID" >/dev/null 2>&1; then groupadd -g "$PGID" whale; fi
   if ! getent passwd "$PUID" >/dev/null 2>&1; then
     useradd --uid "$PUID" --gid "$PGID" --home-dir "$DATA_HOME" --shell /bin/bash whale

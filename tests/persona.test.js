@@ -53,14 +53,15 @@ for (const [label, customPrompt] of [['默认', ''], ['自定义', '你是鲸鲸
     const sys = build({ text: '@鲸鲸 小海说「你怎么还没吃饭」，是在问阿螈' });
     if (customPrompt) assert.ok(sys.startsWith(customPrompt), '保留自定义人设原文');
     assert.match(sys, /交流原则/);
-    assert.match(sys, /不为了卖萌、接梗或简短而敷衍/);
+    assert.match(sys, /只约束事实、指代、身份和权限边界，不限定表达风格/);
     assert.match(sys, /群聊历史是多个人参与的消息事件/);
     assert.match(sys, /不是每个「你」都指机器人/);
     assert.match(sys, /@机器人只是请求你回应，不会把引用、转述或对其他人说的话中的「你」重新绑定/);
     assert.match(sys, /明确点名、@目标、引用对象和上下文中的明确指向优先/);
     assert.match(sys, /只有确实存在影响回答的歧义时才简短澄清/);
     assert.match(sys, /先回答关键点/);
-    assert.match(sys, /不硬塞口癖、角色主题/);
+    assert.doesNotMatch(sys, /优先于自定义人设|保留轻微角色感|回答简短但有实质内容|不要模仿群友|为了模仿群友强行接梗|不要反复用.*口癖|不硬塞.*主题|不硬塞口癖|闲聊自然简短/);
+    assert.doesNotMatch(sys, /字数：一般 1~2 句/);
     assert.doesNotMatch(sys, /大白饭|白米饭/);
     assert.match(sys, /先前 assistant 的话也可能说错/);
     assert.match(sys, /不知道的事实或缩写就承认不确定，不猜全称/);
@@ -93,7 +94,7 @@ for (const [label, customPrompt] of [['默认', ''], ['自定义', '你是鲸鲸
   });
 }
 
-test('自定义人设按已认证关系轻调语气，不强制敷衍或撒娇', () => {
+test('自定义人设只附认证身份，不追加亲疏语气要求', () => {
   for (const isMaster of [true, false]) {
     const sys = assemblePrompt({
       config: { ...config, persona: { ...config.persona, customPrompt: '你是鲸鲸。' } },
@@ -103,12 +104,12 @@ test('自定义人设按已认证关系轻调语气，不强制敷衍或撒娇',
     assert.doesNotMatch(sys, /能一个字回就一个字|爱答不理|多用「嘛」「啦」「哼」「主人」|句尾偶尔带「~」/);
     if (isMaster) {
       assert.match(sys, /已认证的主人/);
-      assert.match(sys, /不必每句撒娇、叫主人或加波浪号/);
+      assert.match(sys, /主人认证只说明身份/);
     } else {
       assert.match(sys, /当前发言者不是主人/);
-      assert.match(sys, /不因身份而冷落、敷衍/);
       assert.doesNotMatch(sys, /当前发言者是已认证的主人/);
     }
+    assert.doesNotMatch(sys, /不必每句撒娇、叫主人或加波浪号|不因身份而冷落、敷衍/);
   }
 });
 
@@ -142,13 +143,6 @@ test('已移除的抽象模式、情绪开关、整体语气不再影响提示�
   assert.doesNotMatch(sys, /每句都要带省略号/);
   assert.doesNotMatch(sys, /【情绪】/);
   assert.match(sys, /【说话示例/, '普通模式仍然带说话示例');
-});
-
-test('深夜心情自动变困', () => {
-  const late = persona.moodFor(new Date('2024-05-01T02:00:00'));
-  assert.equal(late.name, '有点困');
-  const noon = persona.moodFor(new Date('2024-05-01T12:00:00'));
-  assert.ok(persona.MOODS.some((m) => m.name === noon.name));
 });
 
 test('能识别 @ 和名字，并清洗掉提及', () => {

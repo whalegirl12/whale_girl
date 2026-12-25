@@ -196,6 +196,7 @@ const DEFAULT_CONFIG = {
     timeoutMs: 8000,
     // API 搜索：一个总开关；开启后才使用 providers 里勾选的搜索 API。
     api: { enabled: true, followChat: true, providers: [] },
+    tavily: { apiKey: '' },
     deepseek: { apiKey: '' },
     qwen: { apiKey: '' },
     // 知乎开放平台：免费额度有限，默认 4999 次/天，超了只走本地搜索。
@@ -222,6 +223,10 @@ const DEFAULT_CONFIG = {
   // 不主动定时读取，只在主人问起或启动器手动读取时读。
   moments: {
     autoLike: true, autoLikeMaxPerDay: 3, autoReadEveryHours: 0,
+    // 主动评论默认关：会以鲸鲸的口吻在别人动态下留言，必须由主人明确打开。
+    autoComment: false, autoCommentMaxPerDay: 3, autoCommentMinGapMinutes: 120,
+    autoCommentMaxChars: 20, autoCommentTargets: '', autoCommentWindow: '09:00-23:00',
+    autoCommentUseImage: true,
     publishFeatureEnabled: false, publishEnabled: false, publishIntervalHours: 6, publishMaxPerDay: 1,
     publishAccount: '', publishWithImage: false,
   },
@@ -320,13 +325,15 @@ const DEFAULT_CONFIG = {
     cooldownSec: 0,
     masterAlwaysReply: true,
     engagedMinutes: 6,
+    addressModel: true,
+    addressTimeoutMs: 12000,
     silentMinutes: 10,
     maxRepliesPerMinute: 15,
   },
   // 记忆参数以 src/memory/constants.js 为准（写死的那些不改）；
   // 唯一可调的是「对话预算」：config.json 的 memory.dialogueBudget，默认 5,500。
-  // 启动器「高级模式 → 高级」里能改；memory.maxMessages 会作为原文保留条数上限，
-  // memory.maxSessions 等旧字段仍然被忽略。
+  // 启动器「高级模式 → 高级」里能改；memory.maxMessages 会作为原文保留条数上限。
+  // maxSessions / maxNotesPerUser 只为读取旧配置时保留格式校验，不参与运行时。
   memory: {
     // 对话预算（不含 system prompt）= memory 900 + summary 900 + recent 3,200 + reserve 500
     dialogueBudget: 5500,

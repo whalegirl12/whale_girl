@@ -34,6 +34,10 @@ const PRICED_MODELS = Object.freeze(['deepseek-flash', 'deepseek-v4.1-flash']);
 
 const PER_MILLION = 1e6;
 
+// 账单口径只有一个时区：DeepSeek 按北京时间划分峰谷。显示时区（env.timezone）只用于
+// 界面上的日期/时间展示，不能参与计价；预算估算与 pipeline/usage.js 都以此为准。
+const BILLING_TIME_ZONE = 'Asia/Shanghai';
+
 /**
  * 现在是不是高峰时段。
  * 高峰 = 周一至周五 9:00-12:00、14:00-18:00（DeepSeek 计费时区，北京时间）；
@@ -41,10 +45,10 @@ const PER_MILLION = 1e6;
  * 注意：这是账单口径，不跟 env.timezone 走；用户把显示时区改成纽约，
  * DeepSeek 的峰谷也不会跟着变。
  */
-function isPeakHour(now = new Date(), timeZone = 'Asia/Shanghai') {
+function isPeakHour(now = new Date(), timeZone = BILLING_TIME_ZONE) {
   const d = now instanceof Date ? now : new Date(now);
   if (Number.isNaN(d.getTime())) return false;
-  const zone = timeZone === undefined || timeZone === null ? 'Asia/Shanghai' : String(timeZone);
+  const zone = timeZone === undefined || timeZone === null ? BILLING_TIME_ZONE : String(timeZone);
   const p = time.parts(d.getTime(), zone);
   const weekday = new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay(); // 0 = 周日、6 = 周六
   if (weekday === 0 || weekday === 6) return false;
@@ -62,7 +66,7 @@ function isPeakHour(now = new Date(), timeZone = 'Asia/Shanghai') {
  * @param {string} [timeZone] 计费时区；默认北京时间，不跟 env.timezone 走
  * @returns {{model:string, band:'idle'|'peak', price:{inputHit:number, inputMiss:number, output:number}}|null}
  */
-function pricingFor(provider, model, now = new Date(), timeZone = 'Asia/Shanghai') {
+function pricingFor(provider, model, now = new Date(), timeZone = BILLING_TIME_ZONE) {
   const m = String(model == null ? '' : model).trim().toLowerCase();
   if (!PRICED_MODELS.includes(m)) return null;
   const band = isPeakHour(now, timeZone) ? 'peak' : 'idle';
@@ -125,7 +129,7 @@ function costOf(price, inputTokens, cachedTokens, outputTokens) {
  */
 function estimate(config, {
   outputTokens = LIMITS.maxOutputNormal, dialogueBudget: override,
-  provider = '', model = '', now = new Date(), timeZone = 'Asia/Shanghai',
+  provider = '', model = '', now = new Date(),
 } = {}) {
   const overrideNum = Number(override);
   const budget = Number.isFinite(overrideNum) && overrideNum > 0
@@ -162,7 +166,11 @@ function estimate(config, {
     tailRefresh: TAIL_REFRESH,
   };
   const asksPricing = Boolean(provider || model);
-  const priced = asksPricing ? pricingFor(provider, model, now, timeZone) : { model: PRICING.model };
+  // 不接收调用方的 timeZone：这里说的「现在」是哪一档，必须和 usage.js 记账时
+  // 用 pricingFor(provider, model, new Date(at)) 算出的 band 完全一致（默认账单时区）。
+  const priced = asksPricing
+    ? pricingFor(provider, model, now)
+    : pricingFor('deepseek', PRICING.model, now);
   // 只对公开价目模型算钱；别的服务商返回 null，和 pipeline 的 lastUsage.cost 一致，
   // 不要拿 DeepSeek 的价格冒充智谱 / OpenCode。
   const firstCost = priced ? costOf(PRICING.idle, promptTokens, 0, out) : null;
@@ -197,6 +205,8 @@ function estimate(config, {
         recentShare: Number((p.recent / p.dialogueBudget).toFixed(3)),
       };
     }),
+    // 当前计费时段：预算页仍保留 idle/peak 两档金额作参照，band 标记「现在」按哪一档。
+    band: priced ? priced.band : null,
     pricing: {
       model: priced ? priced.model : null,
       idle: priced ? PRICING.idle : null,
@@ -214,7 +224,8 @@ function estimate(config, {
   };
 }
 
-module.exports = { estimate, dialogueBudget, systemVariants, costOf, PRICING, pricingFor, isPeakHour };
-
+module.exports = {
+  estimate, dialogueBudget, systemVariants, costOf, PRICING, pricingFor, isPeakHour, BILLING_TIME_ZONE,
+};
 
 

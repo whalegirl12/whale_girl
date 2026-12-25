@@ -88,7 +88,10 @@ test('memory.recall@1 的输入清洗：缺 chatId / query 或乱传 limit 都�
 
 test('memory.write@1 默认追加 assistant 消息，进入上下文但不伪造用户发言', async t => {
   const { dispatcher, store } = fixture(t);
-  const out = await dispatcher.invokeHost('memory.write@1', { ...CHAT, text: '插件记一条：明天记得带伞', role: 'user' });
+  // 想借 role 字段伪造用户消息：输入契约里没有 role，准入阶段直接拒绝。
+  await assert.rejects(dispatcher.invokeHost('memory.write@1',
+    { ...CHAT, text: '插件记一条：明天记得带伞', role: 'user' }), { code: 'invalid_host_capability_input' });
+  const out = await dispatcher.invokeHost('memory.write@1', { ...CHAT, text: '插件记一条：明天记得带伞' });
   assert.equal(out.ok, true);
   assert.equal(out.mode, 'message');
   assert.equal(out.stored, true);

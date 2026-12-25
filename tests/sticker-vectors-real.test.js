@@ -83,3 +83,16 @@ test('明确角色、动作、配字和避免场景约束全部候选', () => {
   assert.ok(rank(rows, '发个表情包').length > 0);
   assert.deepEqual(rank(rows, '发个表情包', { strict: true }), []);
 });
+
+
+test('明确索要内置表情时，试试、试试看和看看不应使候选消失', () => {
+  for (const text of ['发个表情包试试', '给我发个表情包试试', '发个表情包试试看', '来张表情包看看']) {
+    const hits = rank(rows, text);
+    assert.ok(hits.length > 0, text);
+    assert.ok(hits.every(item => item.metadata.source !== 'pending'));
+    assert.deepEqual(rank(rows, text, { strict: true }), [], '严格模式仍须主题匹配');
+  }
+  for (const text of ['不要发个表情包试试', '发个嘲笑他的表情包试试']) {
+    assert.deepEqual(rank(rows, text), []);
+  }
+});

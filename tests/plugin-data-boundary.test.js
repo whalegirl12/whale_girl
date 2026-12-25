@@ -31,7 +31,7 @@ function setup(t) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-plugin-boundary-'));
   const root = path.join(dataDir, 'plugins');
   fs.mkdirSync(root);
-  const runtime = new UnifiedPluginRuntime({ dataDir, logger: null });
+  const runtime = new UnifiedPluginRuntime({ dataDir, logger: null, appEpoch: 2 });
   t.after(async () => {
     await runtime.stop();
     fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });

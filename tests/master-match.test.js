@@ -32,6 +32,22 @@ test('wxids 错填成微信号（不是 wxid_ 开头）时，昵称还能兜底'
   assert.deepEqual(r.hardIds, []);
 });
 
+test('三号合一：wxid 栏填自定义微信号或昵称时，凭联系人缓存仍认回同一个人', () => {
+  const contact = { wxid: 'wxid_master_test', wechatId: 'my_own_wechat_id', name: '阿鲸', remark: '' };
+  const contacts = { get: (id) => (id === contact.wxid ? contact : null) };
+  for (const form of ['wxid_master_test', 'my_own_wechat_id', '阿鲸']) {
+    const c = { persona: { master: { names: [], wxids: [form] } } };
+    assert.equal(matchMaster(c, wechat('wxid_master_test', '别的昵称'), contacts).isMaster, true, form);
+  }
+  // 缓存里另一个人的标识对不上主人名单，不能因为昵称相同就放行
+  const fake = { ...contact, wxid: 'wxid_fake', wechatId: 'fake_wechat_id' };
+  const lookup = { get: (id) => (id === fake.wxid ? fake : contact) };
+  const c = { persona: { master: { names: [], wxids: ['my_own_wechat_id'] } } };
+  assert.equal(matchMaster(c, wechat('wxid_fake', '阿鲸'), lookup).isMaster, false);
+  // 不传缓存时保持旧行为
+  assert.equal(matchMaster(cfg([], ['my_own_wechat_id']), wechat('wxid_master_test', '阿鲸')).isMaster, false);
+});
+
 test('一条真 wxid + 一条错填的，仍然只认真 wxid', () => {
   const r = matchMaster(cfg([], ['my_own_wechat_id', 'wxid_master_test']), wechat('wxid_fake', '阿鲸'));
   assert.equal(r.isMaster, false);

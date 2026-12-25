@@ -30,6 +30,22 @@ def test_utf16_surrogate_pair_for_emoji():
     assert bg_sender.encode_utf16('😀') == [0xD83D, 0xDE00]
 
 
+def test_type_text_stops_after_user_input_during_character_delivery():
+    sender = bg_sender.WeChatSender(1)
+    posted = []
+    sender._post = lambda msg, wparam, _lparam: posted.append((msg, wparam)) or True
+    checks = iter((False, False, True))
+    previous_sleep = bg_sender.time.sleep
+    try:
+        bg_sender.time.sleep = lambda _seconds: None
+        ok, _skipped = sender.type_text('AB', mode='utf16', char_gap=0,
+                                       should_stop=lambda: next(checks))
+    finally:
+        bg_sender.time.sleep = previous_sleep
+    assert not ok
+    assert posted == [(bg_sender.WM_SETFOCUS, 0), (bg_sender.WM_CHAR, ord('A'))]
+
+
 def test_utf16_roundtrip():
     text = '鲸鲸测试ABC123，标点：（）【】😀'
     units = bg_sender.encode_utf16(text)

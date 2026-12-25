@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 /**
  * 主人身份认证 —— 全项目只在这里判断「这条消息是不是主人发的」。
@@ -57,7 +57,7 @@ function sameWxid(a, b) {
  * }}
  * reason: 'wxid' 按 id 认的 / 'nickname' 按昵称认的 / 'name_blocked' 昵称对上了但被 rule 3 挡住 / '' 都不是
  */
-function matchMaster(config, msg = {}) {
+function matchMaster(config, msg = {}, contacts = null) {
   const { names, wxids } = masterLists(config);
   const senderId = String((msg && msg.senderId) || '').trim();
   const senderName = String((msg && msg.senderName) || '').trim();
@@ -65,6 +65,18 @@ function matchMaster(config, msg = {}) {
 
   const idHit = Boolean(senderId) && !/^(unknown|filehelper)$|@chatroom$/i.test(senderId)
     && wxids.some((w) => sameWxid(w, senderId));
+  // 三号合一：主人的 wxid 栏里填的也可能是自定义微信号，或者旧配置里的昵称/备注。
+  // 用联系人缓存把发送者的 wxid 解析成同一个人，再拿这个人的各个标识去对主人名单；
+  // 不传联系人缓存时保持旧规则（只认 senderId 字面量）。
+  let contactHit = false;
+  if (!idHit && platform === 'wechat' && senderId && contacts && typeof contacts.get === 'function') {
+    const contact = contacts.get(senderId);
+    if (contact && !contact.isGroup) {
+      const identifiers = [contact.wxid, contact.wechatId, contact.name, contact.remark, contact.label]
+        .map((value) => String(value || '').trim()).filter(Boolean);
+      contactHit = wxids.some((w) => identifiers.some((value) => sameWxid(value, w)));
+    }
+  }
   const nameHit = Boolean(senderName) && names.some((n) => n.toLowerCase() === senderName.toLowerCase());
   const hardIds = wxids.filter(looksLikeWxid);
   // 微信里只信 senderId；网页这类渠道没有稳定 id，才允许昵称兜底
@@ -72,10 +84,10 @@ function matchMaster(config, msg = {}) {
   const hasSelectedOwner = !hardIds.length && Array.isArray(bindings) && bindings.some((entry) =>
     wxids.some((wxid) => entry?.wxid && sameWxid(wxid, entry.wxid)));
   const nameFallback = platform !== 'wechat' || (!hardIds.length && !hasSelectedOwner);
-  const isMaster = idHit || (nameFallback && nameHit);
+  const isMaster = idHit || contactHit || (nameFallback && nameHit);
 
   let reason = '';
-  if (idHit) reason = 'wxid';
+  if (idHit || contactHit) reason = 'wxid';
   else if (isMaster) reason = 'nickname';
   else if (nameHit) reason = 'name_blocked';
 
@@ -116,8 +128,8 @@ function masterWarnings(config) {
 }
 
 // 称呼可以按昵称兜底，管理权限必须绑定已配置的发送者 ID。
-function isVerifiedOwner(config, msg) {
-  const hit = matchMaster(config, msg);
+function isVerifiedOwner(config, msg, contacts = null) {
+  const hit = matchMaster(config, msg, contacts);
   return hit.reason === 'wxid';
 }
 
@@ -134,7 +146,7 @@ function masterTargetFacts(config, wxid, contacts = null) {
 
   const contact = contacts && typeof contacts.get === 'function' ? contacts.get(id) : null;
   if (contact?.isGroup === true) return { ...out, isGroup: true };
-  const identity = matchMaster(config, { platform: 'wechat', senderId: id });
+  const identity = matchMaster(config, { platform: 'wechat', senderId: id }, contacts);
   if (identity.isMaster) return { ...out, isMaster: true, verified: true, reason: identity.reason };
   const labels = contactLabels(contact);
   const names = identity.names.filter(name => labels.includes(name.toLowerCase()));

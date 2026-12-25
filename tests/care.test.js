@@ -165,10 +165,14 @@ async function boot(configPatch = {}) {
   return instance;
 }
 
+function careHeaders(app, extra = {}) {
+  return { 'x-bot-token': app.runtime.gateways.get('wechat').options.inboundToken, 'x-whale-bridge': '1', ...extra };
+}
+
 test('接口 /api/care/due 会说清为什么不该发', async () => {
   const app = await boot();
   try {
-    const res = await fetch(app.url + '/api/care/due?last=0&sentToday=0');
+    const res = await fetch(app.url + '/api/care/due?last=0&sentToday=0', { headers: careHeaders(app) });
     const data = await res.json();
     assert.equal(data.ok, true);
     assert.equal(typeof data.due, 'boolean');
@@ -184,22 +188,22 @@ test('端到端闸门：时间窗全开时，到点该发、刚发过不该发',
   });
   try {
     // 从没发过 → 该发
-    let d = await (await fetch(app.url + '/api/care/due?last=0&sentToday=0')).json();
+    let d = await (await fetch(app.url + '/api/care/due?last=0&sentToday=0', { headers: careHeaders(app) })).json();
     assert.equal(d.due, true, '时间窗全开 + 从没发过，应当可以发：' + JSON.stringify(d));
 
     // 刚发完（现在）→ 不该发，并告诉还要等多久
     const nowMs = Date.now();
-    d = await (await fetch(app.url + `/api/care/due?last=${nowMs}&sentToday=1`)).json();
+    d = await (await fetch(app.url + `/api/care/due?last=${nowMs}&sentToday=1`, { headers: careHeaders(app) })).json();
     assert.equal(d.due, false);
     assert.equal(d.reason, 'too_soon');
     assert.ok(d.waitMinutes >= 1, '要说清还要等几分钟');
 
     // 31 分钟前发过 → 该发
-    d = await (await fetch(app.url + `/api/care/due?last=${nowMs - 31 * 60000}&sentToday=1`)).json();
+    d = await (await fetch(app.url + `/api/care/due?last=${nowMs - 31 * 60000}&sentToday=1`, { headers: careHeaders(app) })).json();
     assert.equal(d.due, true, '过了间隔就该再发：' + JSON.stringify(d));
 
     // 今天已到上限 → 不该发
-    d = await (await fetch(app.url + `/api/care/due?last=${nowMs - 99 * 60000}&sentToday=5`)).json();
+    d = await (await fetch(app.url + `/api/care/due?last=${nowMs - 99 * 60000}&sentToday=5`, { headers: careHeaders(app) })).json();
     assert.equal(d.reason, 'daily_cap');
   } finally {
     await app.close();
@@ -210,7 +214,7 @@ test('设置接口保存 care 设置后，闸门立刻按新设置算', async ()
   const app = await boot();
   try {
     // 一开始用默认配置（当前这个点大概不在窗内，先不假设）
-    const before = await (await fetch(app.url + '/api/care/due?last=0&sentToday=0')).json();
+    const before = await (await fetch(app.url + '/api/care/due?last=0&sentToday=0', { headers: careHeaders(app) })).json();
     assert.ok(before.reason);
 
     // 模拟设置接口提交：全开时间窗 + 1 分钟一次
@@ -224,7 +228,7 @@ test('设置接口保存 care 设置后，闸门立刻按新设置算', async ()
     assert.equal(saved.ok, true, '保存失败：' + JSON.stringify(saved));
     assert.ok(Array.isArray(saved.config.care.windows), '返回里要带上新的 care 配置');
 
-    const after = await (await fetch(app.url + '/api/care/due?last=0&sentToday=0')).json();
+    const after = await (await fetch(app.url + '/api/care/due?last=0&sentToday=0', { headers: careHeaders(app) })).json();
     assert.equal(after.due, true, '改成全开后就该能发：' + JSON.stringify(after));
     assert.equal(after.gapMinutes, 1, '频率改成 1 分钟要生效');
   } finally {
@@ -235,13 +239,63 @@ test('设置接口保存 care 设置后，闸门立刻按新设置算', async ()
 test('接口 /api/care 能产出一句关心的话', async () => {
   const app = await boot();
   try {
-    const res = await fetch(app.url + '/api/care?chat=wxid_test');
+    const res = await fetch(app.url + '/api/care?chat=wxid_test', { headers: careHeaders(app) });
     const data = await res.json();
     assert.equal(data.ok, true);
     assert.ok(String(data.text).length >= 3, '内容不能是空的');
     assert.ok(String(data.text).length <= 40);
   } finally {
     await app.close();
+  }
+});
+
+test('care：只读 due 允许本机启动器无 token 读取；生成与回执要求桥接 token', async () => {
+  const app = await boot();
+  try {
+    const headers = careHeaders(app);
+    // 启动器状态页以本机会话读取 /api/care/due，不持有桥接 token（status_page.dart:76）。
+    assert.equal((await fetch(app.url + '/api/care/due?last=0&sentToday=0')).status, 200, 'due 仅靠全局回环闸，本机读取应放行');
+    for (const path of ['/api/care?chat=wxid_test']) {
+      assert.equal((await fetch(app.url + path)).status, 403, path + ' 无 token 要拒绝');
+      assert.equal((await fetch(app.url + path, { headers: { 'x-bot-token': 'wrong-token' } })).status, 403, path + ' 错 token 要拒绝');
+      assert.equal((await fetch(app.url + path, { headers })).status, 200, path + ' 带桥接 token 应放行');
+    }
+    const receipt = { id: 'care-auth-test', chat: 'wxid_test', text: '认证测试' };
+    const post = extra => fetch(app.url + '/api/care/sent', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...extra }, body: JSON.stringify(receipt),
+    });
+    assert.equal((await post({})).status, 403, 'sent 无 token 要拒绝');
+    assert.equal((await post({ 'x-bot-token': 'wrong-token' })).status, 403, 'sent 错 token 要拒绝');
+    const accepted = await post(headers);
+    assert.equal(accepted.status, 200);
+    assert.equal((await accepted.json()).ok, true);
+  } finally {
+    await app.close();
+  }
+});
+
+test('care：会消耗模型或写入会话的两条路由即使 token 正确也拒绝非回环来源', async () => {
+  const { Readable } = require('node:stream');
+  const register = require('../src/http/routes/care');
+  const handlers = {};
+  register({
+    get: (route, handler) => { handlers['GET ' + route] = handler; },
+    post: (route, handler) => { handlers['POST ' + route] = handler; },
+  });
+  // 网关故意放行 token：这条用例只证明“回环”是独立于 token 的另一道闸。
+  const runtime = { gateways: new Map([['wechat', { verifyToken: () => true }]]) };
+  const cases = [
+    ['GET', '/api/care', '/api/care?chat=wxid_test'],
+    ['POST', '/api/care/sent', '/api/care/sent', { id: 'care-remote', chat: 'wxid_test', text: '远程测试' }],
+  ];
+  for (const [method, route, url, body] of cases) {
+    const req = body === undefined ? {} : Readable.from([Buffer.from(JSON.stringify(body))]);
+    Object.assign(req, { method, url, headers: {}, socket: { remoteAddress: '192.0.2.9' } });
+    const out = {};
+    const res = { writeHead: status => { out.status = status; }, end: data => { out.body = JSON.parse(data); } };
+    await handlers[method + ' ' + route](runtime, req, res, { url: new URL(url, 'http://localhost') });
+    assert.equal(out.status, 403, route + ' 非回环必须拒绝');
+    assert.equal(out.body.error, '桥接 token 不正确');
   }
 });
 

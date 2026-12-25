@@ -9,6 +9,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const registry = require('../src/services/pluginProtocolRegistry.json');
 const { UnifiedCapabilityDispatcher } = require('../src/services/unifiedCapabilityDispatcher');
 const { createFeatureCapabilities } = require('../src/services/features');
@@ -88,4 +90,24 @@ test('真实功能模块覆盖注册表里全部已启用能力（启动自检�
   const runtime = { capabilities: dispatcher };
   assert.deepEqual(missingHosts(runtime), [], '注册表新增能力后必须同时补 features/*.js 的实现');
   assert.equal(assertCatalogueComplete(runtime), true);
+});
+
+test('M-09 兼容入口：导出面固定，独立加载不拖入运行时装配', () => {
+  // 仓库外作者工具可能 require 本模块：导出名与「只读注册表」的加载边界都要锁住。
+  const sdk = require('../src/services/pluginSdk');
+  assert.deepEqual(Object.keys(sdk).sort(), ['CAPABILITIES', 'assertCatalogueComplete', 'createSdkCatalog', 'missingHosts']);
+  const root = path.resolve(__dirname, '..');
+  const script = [
+    "const sdk = require('./src/services/pluginSdk');",
+    "const loaded = Object.keys(require.cache)",
+    "  .map(p => p.replace(/\\\\/g, '/'))",
+    "  .filter(p => p.includes('/src/') || p.endsWith('pluginProtocolRegistry.json'))",
+    "  .map(p => p.slice(p.lastIndexOf('/src/') + 1))",
+    "  .sort();",
+    "process.stdout.write(JSON.stringify({ exports: Object.keys(sdk).sort(), loaded }));",
+  ].join('\n');
+  const out = JSON.parse(execFileSync(process.execPath, ['-e', script], { cwd: root, encoding: 'utf8' }));
+  assert.deepEqual(out.exports, ['CAPABILITIES', 'assertCatalogueComplete', 'createSdkCatalog', 'missingHosts']);
+  assert.deepEqual(out.loaded, ['src/services/pluginProtocolRegistry.json', 'src/services/pluginSdk.js'],
+    'pluginSdk 只能依赖注册表 JSON，不得加载 app/features/hostCapabilities 等运行时装配');
 });

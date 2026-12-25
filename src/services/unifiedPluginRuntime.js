@@ -7,14 +7,14 @@ const { spawn, execFile } = require('node:child_process');
 const registry = require('./pluginProtocolRegistry.json');
 const { PluginProcessManager, pluginEnvironment } = require('./pluginProcessManager');
 const { validateSettings, validate } = require('./capabilitySchema');
-const { parseStrict, validateAgentToolManifest, validateProviderInterval, declaresChatData, CHAT_DATA_PROVIDERS } = require('./pluginProtocol');
+const { validateManifest, declaresChatData, CHAT_DATA_PROVIDERS } = require('./pluginProtocol');
 
 const PROVIDER_CAPABILITIES = Object.freeze(Object.keys(registry.providers));
 const HOST_CAPABILITIES = Object.freeze(Object.keys(registry.calls));
-const { limits, files, manifest: manifestPolicy } = registry;
+const { limits, files } = registry;
 const { agentTools: agentPolicy } = registry;
 const agentContract = registry.providers[agentPolicy.capability];
-const ID = new RegExp(manifestPolicy.idPattern);
+const ID = new RegExp(registry.manifest.idPattern);
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 const EPOCH = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{64}$/;
@@ -105,85 +105,8 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const idAllowed = id => typeof id === 'string' && ID.test(id) && !RESERVED.test(id);
 const listAllowed = (list, allowed) => Array.isArray(list) && list.length <= allowed.length
   && new Set(list).size === list.length && list.every(item => allowed.includes(item));
-function versionParts(value) {
-  if (typeof value !== 'string' || !/^\d+(?:\.\d+){1,3}$/.test(value.trim())) return null;
-  const parts = value.trim().split('.').map(Number);
-  return parts.every(part => part <= 2147483647) ? parts : null;
-}
-
-function versionAtLeast(left, right) {
-  for (let index = 0; index < 4; index++) {
-    const difference = (left[index] ?? -1) - (right[index] ?? -1);
-    if (difference) return difference > 0;
-  }
-  return true;
-}
-
-function validRange(range, floor) {
-  const minimum = versionParts(range.minAppVersion);
-  const maximum = versionParts(range.maxAppVersion);
-  return minimum && (!floor || versionAtLeast(minimum, floor))
-    && (range.maxAppVersion === undefined || range.maxAppVersion === '' || maximum && versionAtLeast(maximum, minimum));
-}
-
-function validAppCompatibility(manifest) {
-  if (manifest.appEpoch !== undefined && ![1, 2].includes(manifest.appEpoch)) return false;
-  if (!versionParts(manifest.version) || !validRange(manifest)) return false;
-  const ranges = manifest.appCompatibility === undefined
-    ? [{ appEpoch: manifest.appEpoch ?? 1, minAppVersion: manifest.minAppVersion, maxAppVersion: manifest.maxAppVersion }]
-    : manifest.appCompatibility;
-  if (!Array.isArray(ranges) || ranges.length < 1 || ranges.length > 2) return false;
-  return ranges.every(range => object(range)
-    && Object.keys(range).every(key => ['appEpoch', 'minAppVersion', 'maxAppVersion'].includes(key))
-    && [1, 2].includes(range.appEpoch)
-    && validRange(range, range.appEpoch === 2 ? [1, 0, 0] : [4, 1, 2]))
-    && new Set(ranges.map(range => range.appEpoch)).size === ranges.length;
-}
-
-function validTitle(value, maxLength) {
-  return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= maxLength;
-}
-
-/**
- * compat 只改变 3 级 Wasm 的输入信封，不参与授权；其它等级/未知值拒绝。
- * 旧信封只认识注册表 manifest.compat.hooks 登记过的那几个 provider：映射不到的
- * provider（如 tool.run@1）会安装成功、第一次派发才撞 invalid_wasm_compat。
- */
-function validCompat(manifest) {
-  if (manifest.compat === undefined) return true;
-  const policy = registry.manifest?.compat;
-  const hooks = policy?.hooks;
-  return policy?.values?.includes(manifest.compat) && policy.levels?.includes(manifest.level)
-    && manifest.runtime === policy.runtime && object(hooks) && object(manifest.provides)
-    && Object.keys(manifest.provides).every(name => Object.hasOwn(hooks, name));
-}
-
 const hasChatDataGrant = grant => Array.isArray(grant.approvedProviders)
   && grant.approvedProviders.some(name => CHAT_DATA_PROVIDERS.includes(name));
-
-function acceptedProviders(manifest) {
-  if (!object(manifest) || Object.keys(manifest).some(key => !manifestPolicy.allowed.includes(key))
-    || manifestPolicy.required.some(key => !Object.hasOwn(manifest, key))
-    || manifest.format !== registry.format || !Number.isInteger(manifest.level) || !registry.levels[manifest.level]
-    || manifest.runtime !== registry.levels[manifest.level]?.runtime || manifest.entry !== registry.levels[manifest.level]?.entry
-    || !validTitle(manifest.name, manifestPolicy.maxNameLength) || !validTitle(manifest.author, manifestPolicy.maxAuthorLength)
-    || typeof manifest.description !== 'string' || manifest.description.length > manifestPolicy.maxDescriptionLength
-    || !validAppCompatibility(manifest) || !validCompat(manifest) || !object(manifest.provides)
-    || manifest.settingsSchema !== undefined && (!object(manifest.settingsSchema) || manifest.settingsSchema.type !== 'object')) return null;
-  const capabilities = Object.keys(manifest.provides);
-  if (!capabilities.length || !listAllowed(capabilities, PROVIDER_CAPABILITIES)) return null;
-  for (const name of capabilities) {
-    const row = manifest.provides[name];
-    const rule = registry.providers[name];
-    if (!registry.levels[manifest.level].providers.includes(name)
-      || !object(row) || Object.keys(row).some(key => !['mode', 'scope', 'intervalSeconds', ...(rule.priority ? ['priority'] : [])].includes(key))
-      || !rule.modes.includes(row.mode) || !rule.scopes.includes(row.scope)) return null;
-    if (row.priority !== undefined && (row.mode !== 'route' || !Number.isSafeInteger(row.priority)
-      || row.priority < rule.priority?.minimum || row.priority > rule.priority?.maximum)) return null;
-    if (!validateProviderInterval(rule, row)) return null;
-  }
-  return manifest.provides;
-}
 
 function bytes(filename, limit) {
   const stat = fs.lstatSync(filename);
@@ -206,11 +129,16 @@ function wire(value, code, limit = MAX_IO) {
 }
 
 class UnifiedPluginRuntime {
-  constructor({ dataDir, logger, enabled = () => true, hostCall, maxConcurrent = 2 }) {
+  constructor({ dataDir, logger, enabled = () => true, hostCall, maxConcurrent = 2,
+    appVersion = require('../../package.json').version, appEpoch = 1 }) {
     this.root = path.join(dataDir, 'plugins');
     this.logger = logger;
     this.enabled = enabled;
     this.hostCall = hostCall;
+    // 安装器按当前版本/代次筛过一次，但升级后磁盘里还留着已装插件；
+    // read() 是内核每次列举/执行的唯一入口，必须按现在的版本范围再判一次。
+    this.appVersion = appVersion;
+    this.appEpoch = appEpoch;
     this.maxConcurrent = Math.max(1, Math.min(8, Number.isInteger(maxConcurrent) ? maxConcurrent : limits.maxConcurrentInvocations));
     this.waiting = new Set();
     this.workers = new Map();
@@ -237,12 +165,12 @@ class UnifiedPluginRuntime {
       if (grant?.enabled !== true || typeof grant.epoch !== 'string' || !EPOCH.test(grant.epoch)
         || typeof grant.packageHash !== 'string' || !HASH.test(grant.packageHash)) return null;
       const rawManifest = bytes(path.join(installPath, files.manifest), limits.maxManifestBytes);
-      const manifest = JSON.parse(decoder.decode(rawManifest));
-      const declared = acceptedProviders(manifest);
-      if (!declared || manifest.id !== id || manifest.level !== grant.level) return null;
-      if (Object.hasOwn(manifest, 'agentTools') || Object.hasOwn(declared, agentPolicy.capability)) {
-        validateAgentToolManifest(parseStrict(rawManifest));
-      }
+      // 整个清单（严格解析/重复键、字段与等级、版本格式与下限、当前版本/代次兼容性、
+      // settingsSchema、agentTools）复用安装前的同一个 validateManifest；运行期只追加
+      // grant/文件摘要/权限/设置值校验，避免两套规则一边收一边拒。
+      const manifest = validateManifest(rawManifest, { appVersion: this.appVersion, appEpoch: this.appEpoch });
+      const declared = manifest.provides;
+      if (manifest.id !== id || manifest.level !== grant.level) return null;
       const policy = registry.levels[manifest.level];
       const dataAccess = manifest.dataAccess === undefined ? [] : manifest.dataAccess;
       const allowedData = declaresChatData(declared) ? policy.dataAccess || [] : [];
@@ -257,8 +185,10 @@ class UnifiedPluginRuntime {
         || !listAllowed(grant.approvedProviders, Object.keys(declared))
         || !listAllowed(grant.approvedCalls, manifest.calls.filter(name => registry.calls[name].enabled !== false))
         || grant.chatConfirmed !== chat) return null;
-      const filename = path.join(installPath, policy.entry);
-      const rawEntry = bytes(filename, policy.maxEntryBytes);
+      const filename = path.join(installPath, manifest.entry);
+      // 先按全局上限读取，再用同一 validateManifest(entryBytes) 判空入口与当前 variant 上限。
+      const rawEntry = bytes(filename, limits.maxEntryBytes);
+      validateManifest(rawManifest, { appVersion: this.appVersion, appEpoch: this.appEpoch, entryBytes: rawEntry });
       if (digest(rawManifest) !== grant.manifestHash || digest(rawEntry) !== grant.entryHash) return null;
       const provides = Object.fromEntries(grant.approvedProviders.map(name => [name, declared[name]]));
       const settings = grant.settings;

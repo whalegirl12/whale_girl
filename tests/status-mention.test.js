@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * 回归：「状态播报」权重太高，她句句「我刚泡完脚，手还湿着呢」，人机感重。
- * 规则：时间照给；「在干嘛」按小时抽样，只当背景，并明确要求不要说出来。
+ * 回归：生活背景已经从聊天提示词移除，避免模型把旧状态当成开场白。
+ * 规则：保留日期和“不要主动说自己正在干什么”的行为约束，不注入活动表。
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -31,15 +31,17 @@ const msg = (extra = {}) => ({
   ...extra,
 });
 
-// 心情/「此刻在干嘛」在尾部，时间和场景在 system：断言拼装后的全文
+// 时间和场景在 system：断言拼装后的全文
 function promptAt(config, date) {
   return assemblePrompt({ config, msg: msg({ ts: date.getTime() }), profile: {}, notes: [], now: date }).prompt;
 }
 
-test('提示词不鼓励虚构生活状态', () => {
+test('提示词不注入固定短回复或口癖限制', () => {
   const { config, cleanup } = makeConfig();
   const sys = promptAt(config, new Date());
-  assert.match(sys, /不硬塞口癖、角色主题或虚构的生活状态/);
+  assert.doesNotMatch(sys, /闲聊自然简短|不硬塞口癖|字数：一般 1~2 句/);
+  assert.match(sys, /不编经历、关系或已完成的操作/);
+  assert.match(sys, /字数上限：最多约/);
   cleanup();
 });
 
@@ -51,7 +53,7 @@ test('不再要求她把心情说出来', () => {
   cleanup();
 });
 
-test('所有小时均不注入随机生活背景', () => {
+test('所有小时均不注入生活背景', () => {
   const { config, cleanup } = makeConfig();
   let shown = 0;
   for (let h = 0; h < 24; h += 1) {

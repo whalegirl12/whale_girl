@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'launcher_theme_package.dart';
+import 'theme_top_bar.dart';
 
 enum LauncherThemeSurfaceEngine { dart, html, widget }
 
@@ -34,6 +35,8 @@ class LauncherExecutableTheme {
     required this.package,
     required this.installDirectory,
     required this.surfaces,
+    this.topBar = const ThemeTopBar(),
+    this.assets = const <String>[],
   });
 
   static const int maxSurfaceBytes = 2 * 1024 * 1024;
@@ -55,6 +58,11 @@ class LauncherExecutableTheme {
   final LauncherThemePackage package;
   final String installDirectory;
   final List<LauncherThemeSurface> surfaces;
+  final ThemeTopBar topBar;
+  final List<String> assets;
+
+  LauncherThemeSurface? get fullSurface =>
+      package.runtime['layout'] == 'full' ? surfaces.single : null;
 
   String? get backgroundPath => package.backgroundImage.isEmpty
       ? null
@@ -69,6 +77,7 @@ class LauncherExecutableTheme {
       : p.join(installDirectory, package.backgroundScript);
 
   LauncherThemeSurface? surfaceFor(String page) {
+    if (fullSurface != null) return null;
     for (final surface in surfaces) {
       if (surface.targets(page)) return surface;
     }
@@ -91,8 +100,60 @@ class LauncherExecutableTheme {
       throw const LauncherThemeException('主题必须声明全局壁纸或至少一个页面界面。');
     }
     final ui = package.runtime;
-    _rejectUnknown(ui, const <String>{'surfaces', 'chrome'}, 'ui');
-    final rawSurfaces = ui['surfaces'] ?? const <Object?>[];
+    final full = ui['layout'] == 'full';
+    _rejectUnknown(
+        ui,
+        full
+            ? const <String>{
+                'layout',
+                'engine',
+                'entry',
+                'script',
+                'fallback',
+                'assets'
+              }
+            : const <String>{'surfaces', 'chrome'},
+        'ui');
+    if (full &&
+        (ui['engine'] != 'html' ||
+            ui['fallback'] != 'native' ||
+            ui['entry'] is! String ||
+            !(ui['entry'] as String).toLowerCase().endsWith('.html') ||
+            (ui['script'] != null &&
+                (ui['script'] is! String ||
+                    !(ui['script'] as String)
+                        .toLowerCase()
+                        .endsWith('.js'))))) {
+      throw const LauncherThemeException(
+          '完整主题要求 HTML 入口、JavaScript 脚本及 native 回退。');
+    }
+    final assets = <String>[];
+    final rawAssets = ui['assets'] ?? const <Object?>[];
+    if (rawAssets is! List || rawAssets.length > 50) {
+      throw const LauncherThemeException('ui.assets 必须是最多 50 项的资源路径数组。');
+    }
+    for (final raw in rawAssets) {
+      final asset = _asset(raw, 'ui.assets');
+      if (!RegExp(r'\.(?:css|js|png|jpg|jpeg|webp|gif|svg|woff|woff2|ttf)$',
+                  caseSensitive: false)
+              .hasMatch(asset) ||
+          assets.contains(asset) ||
+          !archiveFiles.contains(asset)) {
+        throw const LauncherThemeException('主题附加资源重复、缺失或类型不支持。');
+      }
+      if (checkFiles) _checkFileSize(installDirectory, asset, maxSurfaceBytes);
+      assets.add(asset);
+    }
+    final rawSurfaces = full
+        ? <Object?>[
+            <String, dynamic>{
+              'pages': ['*'],
+              'engine': 'html',
+              'entry': ui['entry'],
+              if (ui['script'] != null) 'script': ui['script'],
+            }
+          ]
+        : ui['surfaces'] ?? const <Object?>[];
     if (rawSurfaces is! List ||
         rawSurfaces.length > 12 ||
         (rawSurfaces.isEmpty && !hasBackground && !hasChrome)) {
@@ -229,13 +290,41 @@ class LauncherExecutableTheme {
         }
       }
     }
+    final previewPath = package.metadata['preview'];
+    if (previewPath != null) {
+      final declared = <String>{
+        ...assets,
+        package.backgroundImage,
+      };
+      if (previewPath is! String ||
+          !declared.contains(previewPath) ||
+          !archiveFiles.contains(previewPath)) {
+        throw const LauncherThemeException('主题预览图片必须是已声明且存在的图片资源。');
+      }
+      if (checkFiles) {
+        _checkFileSize(installDirectory, previewPath, maxBackgroundBytes);
+      }
+    }
     if (surfaces.isEmpty && !hasBackground && !hasChrome) {
       throw const LauncherThemeException('主题必须声明全局壁纸或页面界面。');
     }
+    // 仅在安装路径和大小检查通过后读取，避免每次状态刷新都解析文档。
+    var topBar = const ThemeTopBar();
+    if (checkFiles) {
+      for (final surface in surfaces) {
+        if (surface.engine != LauncherThemeSurfaceEngine.html) continue;
+        final file = File(p.join(installDirectory, surface.entry));
+        topBar = ThemeTopBar.parse(
+            utf8.decode(file.readAsBytesSync(), allowMalformed: true));
+        if (topBar.slots.isNotEmpty) break;
+      }
+    }
     return LauncherExecutableTheme(
+      topBar: topBar,
       package: package,
       installDirectory: installDirectory,
       surfaces: List<LauncherThemeSurface>.unmodifiable(surfaces),
+      assets: List<String>.unmodifiable(assets),
     );
   }
 

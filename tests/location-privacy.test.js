@@ -28,3 +28,39 @@ for (const source of ['system', 'ip']) {
     assert.doesNotMatch(logs.join(''), /测试隐私城市|PrivateCity|12\.345|67\.89|1234|所在地：|<env>/);
   });
 }
+
+
+test('D2-R23 factory isolates cache and drains old generations across stop/start', async t => {
+  const { createLocationService } = require('../src/services/location');
+  const gates = [];
+  const a = createLocationService({ detect: () => new Promise(resolve => gates.push(resolve)) });
+  const b = createLocationService({ detect: async () => ({ text: 'other', at: Date.now() }) });
+  let intervals = 0, clears = 0;
+  t.mock.method(global, 'setInterval', () => { intervals++; return { unref() {} }; });
+  t.mock.method(global, 'clearInterval', () => { clears++; });
+  const config = { features: { envContext: true }, env: { autoDetect: true } };
+  a.start(config); a.start(config);
+  await Promise.resolve();
+  assert.equal(intervals, 1);
+  const firstStop = a.stop();
+  assert.strictEqual(firstStop, a.stop());
+  let settled = false;
+  firstStop.then(() => { settled = true; });
+  a.start(config);
+  await Promise.resolve();
+  assert.equal(intervals, 2);
+  const secondStop = a.stop();
+  assert.notStrictEqual(firstStop, secondStop);
+  await Promise.resolve();
+  assert.equal(settled, false);
+  gates[0]({ text: 'stale', at: Date.now() });
+  await firstStop;
+  assert.equal(a.cached(), null);
+  gates[1]({ text: 'also stale', at: Date.now() });
+  await secondStop;
+  await b.refresh({ force: true });
+  assert.equal(a.cached(), null);
+  assert.equal(b.cached().text, 'other');
+  assert.equal(clears, 2);
+  await b.stop();
+});

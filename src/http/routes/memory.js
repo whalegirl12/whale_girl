@@ -32,6 +32,9 @@ function memoryDirOf(runtime) {
 }
 
 module.exports = function register(router) {
+  // 本机管理豁免（M-12）：会话列表要读进程内实时索引，清空对话是只给本机 UI 的破坏性管理动作，
+  // 故意不进入插件能力目录；边界是仅回环 + confirm:true + 处理中 409，不经过 host 准入/统计。
+  // 见 docs/统一调度规范.md「本机管理路由的直调豁免清单」。
   function registerList(route, field, groupsOnly) {
   router.get(route, (runtime, req, res) => {
     if (!isLoopbackRequest(req)) return json(res, 403, { ok: false, error: '记忆管理只允许在本机操作' });
@@ -141,4 +144,3 @@ module.exports = function register(router) {
     }
   });
 };
-

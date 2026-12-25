@@ -196,3 +196,33 @@ test('持有者进程被杀后，下一次 acquire 安全恢复（Windows lifecy
   recovered.releaseSync();
   assert.equal(dataLock.inspect(dir).state, 'idle');
 });
+
+
+test('D2-R32 release reports terminal outcomes, read/delete errors retry, and foreign owners survive', t => {
+  const dir = tempDir(t);
+  const lock = dataLock.acquire({ dataDir: dir, purpose: 'server' });
+  const read = fs.readFileSync, unlink = fs.unlinkSync;
+  const readMock = t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (file === lock.path) throw Object.assign(new Error('fixture read'), { code: 'EACCES' });
+    return read(file, ...args);
+  });
+  assert.equal(lock.releaseSync().status, 'read_failed');
+  readMock.mock.restore();
+  const removeMock = t.mock.method(fs, 'unlinkSync', file => {
+    if (file === lock.path) throw Object.assign(new Error('fixture delete'), { code: 'EPERM' });
+    return unlink(file);
+  });
+  assert.equal(lock.releaseSync().status, 'delete_failed');
+  removeMock.mock.restore();
+  const original = fs.readFileSync(lock.path, 'utf8');
+  const foreign = { ...JSON.parse(original), token: 'foreign-owner-token' };
+  fs.writeFileSync(lock.path, JSON.stringify(foreign));
+  assert.equal(lock.releaseSync().status, 'owner_changed');
+  assert.equal(JSON.parse(fs.readFileSync(lock.path)).token, 'foreign-owner-token');
+  fs.writeFileSync(lock.path, original);
+  assert.equal(lock.releaseSync().status, 'deleted');
+  assert.equal(lock.releaseSync().status, 'deleted');
+  const next = dataLock.acquire({ dataDir: dir, purpose: 'server' });
+  fs.unlinkSync(next.path);
+  assert.equal(next.releaseSync().status, 'absent');
+});

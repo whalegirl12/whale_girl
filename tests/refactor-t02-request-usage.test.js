@@ -7,6 +7,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { DeepSeekClient } = require('../src/llm/client');
+const { createUsage } = require('../src/pipeline/usage');
 
 function temporaryRoot(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-t02-usage-'));
@@ -195,4 +196,26 @@ test('the client retains only the bounded most-recent usage-event history', t =>
   assert.equal(client.usageEvents.length, 64);
   assert.equal(client.usageEvents[0].seq, 7);
   assert.equal(client.usageEvents.at(-1).requestId, 'bounded-context');
+});
+
+test('usageSince filters by requestId when given and keeps the legacy seq/purpose view when omitted', () => {
+  const usage = createUsage({ memoryBudget: {}, budgetPricing: {} });
+  const host = {
+    llm: { usageEvents: [
+      { seq: 1, purpose: 'chat', promptTokens: 10, requestId: 'turn-a' },
+      { seq: 2, purpose: 'chat', promptTokens: 20, requestId: 'turn-b' },
+      { seq: 3, purpose: 'chat', promptTokens: 30 },
+      { seq: 4, purpose: 'background', promptTokens: 40, requestId: 'turn-a' },
+      { seq: 5, purpose: 'chat', promptTokens: 50, requestId: 'turn-a' },
+    ] },
+    _newUsage: usage._newUsage,
+    _addUsage: usage._addUsage,
+  };
+  const filtered = usage.usageSince.call(host, 0, 'chat', 'turn-a');
+  assert.deepEqual([filtered.calls, filtered.promptTokens], [2, 60]);
+  const afterMark = usage.usageSince.call(host, 3, 'chat', 'turn-a');
+  assert.deepEqual([afterMark.calls, afterMark.promptTokens], [1, 50]);
+  // 不传 requestId（旧调用/没有身份的客户端）时仍是原来的 seq + purpose 口径。
+  const legacy = usage.usageSince.call(host, 0);
+  assert.deepEqual([legacy.calls, legacy.promptTokens], [4, 110]);
 });

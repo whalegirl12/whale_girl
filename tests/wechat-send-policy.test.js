@@ -107,6 +107,32 @@ test('共享规则同时接受消息形状和显式事实，平台与旧群名�
     { chatId: 'wxid_owner', platform: 'wechat' }), 'not_whitelisted');
 });
 
+test('共享规则三号合一：白名单/静音写自定义微信号或昵称，也能对上 canonical wxid', () => {
+  const contact = { wxid: 'wxid_peer', name: '阿鱼', remark: '鱼备注', label: '鱼备注', wechatId: 'fish_wechat' };
+  const contacts = { get: (id) => (['wxid_peer', 'fish_wechat', '阿鱼', '鱼备注']
+    .includes(String(id).toLowerCase()) ? contact : null) };
+  for (const form of ['wxid_peer', 'fish_wechat', '阿鱼', '鱼备注']) {
+    assert.equal(sendDenial({ care: { whitelist: [form] }, wechat: { whitelistOnly: true } },
+      { chatId: 'wxid_peer', platform: 'wechat' }, contacts), null, form);
+    assert.equal(sendDenial({ group: { mutedGroups: [form] } },
+      { chatId: 'wxid_peer', platform: 'wechat' }, contacts), 'muted_chat', form);
+  }
+  // 目标侧用别名、白名单用 canonical wxid
+  assert.equal(sendDenial({ care: { whitelist: ['wxid_peer'] }, wechat: { whitelistOnly: true } },
+    { chatId: 'fish_wechat', platform: 'wechat' }, contacts), null);
+  // 不传联系人缓存时保持旧的字面量规则
+  assert.equal(sendDenial({ care: { whitelist: ['fish_wechat'] }, wechat: { whitelistOnly: true } },
+    { chatId: 'wxid_peer', platform: 'wechat' }), 'not_whitelisted');
+  // 别的联系人不能因为缓存里的别名被误放行
+  const lookup = { get: (id) => {
+    const key = String(id).toLowerCase();
+    if (key === 'wxid_other') return { wxid: 'wxid_other', name: '别人' };
+    return ['wxid_peer', 'fish_wechat', '阿鱼', '鱼备注'].includes(key) ? contact : null;
+  } };
+  assert.equal(sendDenial({ care: { whitelist: ['fish_wechat'] }, wechat: { whitelistOnly: true } },
+    { chatId: 'wxid_other', platform: 'wechat' }, lookup), 'not_whitelisted');
+});
+
 test('共享规则对残缺输入不抛错，也不会把没解析出的会话当成可发', () => {
   assert.equal(sendDenial(null, null), null);
   assert.equal(sendDenial({}, { names: 'not-an-array' }), null);

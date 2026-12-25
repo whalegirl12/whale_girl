@@ -4,10 +4,10 @@
  * 记忆 v2 的记录模型（record.js）。
  *
  * 这一层的意义是「一条记忆只有一个答案」：层是字段、动作只有提升/降级/淘汰，
- * 跨会话可见性只有 visibleTo 一处实现。测试重点：
+ * 记录按 chat scope 归属于产生它的会话。测试重点：
  *   1. 层的默认值必须由 kind 决定，不能各模块自己算；
  *   2. id 幂等：同一条消息重复写入命中同一个 id；
- *   3. visibleTo 是隐私红线：私聊的东西不能进群，群的东西不能进别的群；
+ *   3. scope 只认 chat: / subject:，旧记录里的跨会话字段读取时被忽略；
  *   4. capRecords 只降级不删除，且不改入参。
  */
 const test = require('node:test');
@@ -17,9 +17,7 @@ const record = require('../src/memory/record');
 const { chatHash } = require('../src/memory/hash');
 
 const CHAT_A = 'wechat:g:aaa';
-const CHAT_B = 'wechat:g:bbb';
 const HASH_A = chatHash(CHAT_A);
-const HASH_B = chatHash(CHAT_B);
 
 function mk(over = {}) {
   return record.makeRecord({
@@ -64,48 +62,18 @@ test('scope 归一化，并按来源 chat 推导默认值', () => {
   assert.equal(mk().scope, `chat:${HASH_A}`);
   assert.equal(record.normalizeScope(`chat:${HASH_A}`), `chat:${HASH_A}`);
   assert.equal(record.normalizeScope('subject:wxid_x'), 'subject:wxid_x');
-  assert.equal(record.normalizeScope('shared:wxid_x'), 'shared:wxid_x');
   assert.equal(record.normalizeScope('随便写的'), '');
   assert.equal(record.normalizeScope({ kind: 'chat', hash: HASH_A }), `chat:${HASH_A}`);
   assert.deepEqual(record.parseScope(`chat:${HASH_A}`), { kind: 'chat', hash: HASH_A });
-  assert.deepEqual(record.parseScope('shared:wxid_x'), { kind: 'shared', uid: 'wxid_x' });
+  assert.deepEqual(record.parseScope('subject:wxid_x'), { kind: 'subject', uid: 'wxid_x' });
 });
 
-test('visibleTo：本 chat 的只看得到本 chat', () => {
-  const r = mk();
-  assert.equal(record.visibleTo(r, { chatHash: HASH_A, isGroup: true, uid: 'wxid_y', roster: ['wxid_x'] }), true);
-  assert.equal(record.visibleTo(r, { chatHash: HASH_B, isGroup: true, uid: 'wxid_y', roster: ['wxid_x'] }), false);
-});
-
-test('visibleTo：私聊产生的记录不进群（隐私红线）', () => {
-  const secret = mk({ audience: 'private' });
-  assert.equal(record.visibleTo(secret, { chatHash: HASH_A, isGroup: true, uid: 'wxid_x', roster: ['wxid_x'] }), false);
-  assert.equal(record.visibleTo(secret, { chatHash: HASH_A, isGroup: false, uid: 'wxid_x' }), true);
-  assert.equal(record.visibleTo(secret, { chatHash: HASH_A, isGroup: false, uid: 'wxid_y' }), false);
-});
-
-test('visibleTo：跨会话事实要求当事人也在场', () => {
-  const shared = mk({ scope: 'subject:wxid_x', audience: 'all' });
-  // 群里有小明 → 可以用；群里没有 → 不许出现
-  assert.equal(record.visibleTo(shared, { chatHash: HASH_B, isGroup: true, uid: 'wxid_y', roster: ['wxid_x', 'wxid_y'] }), true);
-  assert.equal(record.visibleTo(shared, { chatHash: HASH_B, isGroup: true, uid: 'wxid_y', roster: ['wxid_y'] }), false);
-  // 私聊里只有和小明本人聊时才可见
-  assert.equal(record.visibleTo(shared, { chatHash: HASH_B, isGroup: false, uid: 'wxid_x' }), true);
-  assert.equal(record.visibleTo(shared, { chatHash: HASH_B, isGroup: false, uid: 'wxid_y' }), false);
-});
-
-test('visibleTo：指定 group 的可见范围只给那一个群', () => {
-  const inB = mk({ scope: 'subject:wxid_x', audience: `group:${HASH_B}` });
-  assert.equal(record.visibleTo(inB, { chatHash: HASH_B, isGroup: true, uid: 'wxid_y', roster: ['wxid_x'] }), true);
-  assert.equal(record.visibleTo(inB, { chatHash: HASH_A, isGroup: true, uid: 'wxid_y', roster: ['wxid_x'] }), false);
-  assert.equal(record.visibleTo(inB, { chatHash: HASH_B, isGroup: false, uid: 'wxid_x' }), false);
-});
-
-test('visibleTo：归档和删除的记录不参与注入', () => {
-  const archived = { ...mk(), state: 'archived' };
-  const deleted = { ...mk(), state: 'deleted' };
-  assert.equal(record.visibleTo(archived, { chatHash: HASH_A, isGroup: false, uid: 'wxid_x' }), false);
-  assert.equal(record.visibleTo(deleted, { chatHash: HASH_A, isGroup: false, uid: 'wxid_x' }), false);
+test('不再记录跨会话 audience：旧数据读取不报错且原样忽略该字段', () => {
+  assert.equal('audience' in mk({ audience: 'private' }), false);
+  const normalized = record.normalizeRecord({ ...mk(), audience: 'private' });
+  assert.equal(normalized.text, '小明不吃香菜');
+  assert.equal(normalized.scope, `chat:${HASH_A}`);
+  assert.equal('audience' in normalized, false);
 });
 
 test('shouldPromote：只认反复提到 / 高置信 / 高重要 / 明确记住', () => {

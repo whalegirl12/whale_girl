@@ -47,6 +47,8 @@ class PluginRelayManager {
   constructor(runtime) {
     this.runtime = runtime;
     this.servers = new Map();
+    this.pendingStarts = new Set();
+    this._stopPromise = null;
     this.closed = false;
     this.timer = setInterval(() => this.reconcile(), 1000);
     this.timer.unref?.();
@@ -89,7 +91,8 @@ class PluginRelayManager {
       socket.on('close', () => entry.sockets.delete(socket));
     });
     entry.server = server;
-    await new Promise((resolve, reject) => {
+    this.servers.set(owner.pluginId, entry);
+    const starting = new Promise((resolve, reject) => {
       const onError = error => {
         server.off('listening', onListening);
         reject(error);
@@ -101,10 +104,20 @@ class PluginRelayManager {
       server.once('error', onError);
       server.once('listening', onListening);
       server.listen(port, bind);
-    }).catch(() => { throw failure('plugin_relay_bind_failed'); });
-    entry.port = server.address().port;
-    this.servers.set(owner.pluginId, entry);
-    return this.view(entry);
+    }).then(async () => {
+      if (this.closed) {
+        await this.closeEntry(entry);
+        throw failure('capability_shutdown');
+      }
+      entry.port = server.address().port;
+      return this.view(entry);
+    }, async error => {
+      this.servers.delete(owner.pluginId);
+      if (server.listening) await this.closeEntry(entry);
+      throw failure('plugin_relay_bind_failed');
+    }).finally(() => this.pendingStarts.delete(starting));
+    this.pendingStarts.add(starting);
+    return starting;
   }
 
   async handle(entry, req, res) {
@@ -226,13 +239,18 @@ class PluginRelayManager {
     return this.view(this.servers.get(owner.pluginId));
   }
 
+  closeEntry(entry) {
+    for (const socket of entry.sockets) socket.destroy();
+    if (!entry.server.listening) return Promise.resolve();
+    return new Promise((resolve, reject) => entry.server.close(error => error ? reject(error) : resolve()));
+  }
+
   async stop(plugin) {
     const owner = capturePluginAuthorization(plugin);
     const entry = this.servers.get(owner.pluginId);
     if (!entry) return { listening: false, bind: '', port: 0 };
     this.servers.delete(owner.pluginId);
-    for (const socket of entry.sockets) socket.destroy();
-    await new Promise(resolve => entry.server.close(resolve));
+    await this.closeEntry(entry);
     return { listening: false, bind: '', port: entry.port };
   }
 
@@ -240,20 +258,28 @@ class PluginRelayManager {
     for (const entry of [...this.servers.values()]) {
       if (isPluginTaskAuthorized(this.runtime.plugins, entry, entry.pluginCall)) continue;
       this.servers.delete(entry.pluginId);
-      for (const socket of entry.sockets) socket.destroy();
-      entry.server.close(() => {});
+      void this.closeEntry(entry).catch(err => this.runtime.logger?.warn?.('plugin relay close failed: ' + (err.code || err.message)));
     }
   }
 
-  async stopAll() {
+  stopAll() {
+    if (this._stopPromise) return this._stopPromise;
     this.closed = true;
     clearInterval(this.timer);
-    const entries = [...this.servers.values()];
-    this.servers.clear();
-    for (const entry of entries) {
-      for (const socket of entry.sockets) socket.destroy();
-      entry.server.close(() => {});
-    }
+    this._stopPromise = (async () => {
+      const errors = [];
+      const pending = await Promise.allSettled([...this.pendingStarts]);
+      for (const result of pending) {
+        if (result.status === 'rejected' && result.reason?.code !== 'capability_shutdown') errors.push(result.reason);
+      }
+      const entries = [...this.servers.values()];
+      this.servers.clear();
+      const closed = await Promise.allSettled(entries.map(entry => this.closeEntry(entry)));
+      for (const result of closed) if (result.status === 'rejected') errors.push(result.reason);
+      if (errors.length) throw new AggregateError(errors, 'plugin relay shutdown failed');
+    })();
+    this._stopPromise.catch(() => {});
+    return this._stopPromise;
   }
 }
 

@@ -12,6 +12,13 @@ import '../../ui/tokens/launcher_tokens.dart';
 import '../widgets/launcher_links.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 
+String formatRecentMessageTime(Object? raw) {
+  final timestamp = raw is num ? raw.toInt() : int.tryParse('$raw') ?? 0;
+  if (timestamp <= 0) return '';
+  final date = DateTime.fromMillisecondsSinceEpoch(timestamp).toLocal();
+  return '${date.hour.toString().padLeft(2, '0')}:${date.minute.toString().padLeft(2, '0')}';
+}
+
 class StatusPage extends StatefulWidget {
   const StatusPage({super.key, required this.controller});
   final LauncherAppController controller;
@@ -246,7 +253,7 @@ class _StatusPageState extends State<StatusPage> {
                           ? 'warn'
                           : 'idle',
                   meta: snap.nodeUp
-                      ? '${snap.externalNode ? '后台启动 · ' : ''}已跑 ${_shortUptime(snap.uptimeSeconds)}'
+                      ? '${snap.externalNode ? '后台启动 · ' : ''}端口 ${snap.port} · ${snap.provider.isEmpty ? '模型未知' : snap.provider}${snap.model.isEmpty ? '' : '/${snap.model}'} · ${snap.needsKey && !snap.hasKey ? '缺少 Key' : snap.hasKey ? 'Key 已配置' : '无需 Key'}'
                       : '点顶栏启动',
                 ),
                 StatusCard(
@@ -258,14 +265,18 @@ class _StatusPageState extends State<StatusPage> {
                           ? 'warn'
                           : 'idle',
                   meta: snap.bridgeOnline
-                      ? '心跳 ${snap.bridgeLastSeenSeconds < 0 ? '—' : '${snap.bridgeLastSeenSeconds} 秒前'}'
+                      ? '心跳 ${snap.bridgeLastSeenSeconds < 0 ? '—' : '${snap.bridgeLastSeenSeconds} 秒前'} · UIA ${snap.bridgeUia ? '正常' : '不可用'} · 收消息 ${snap.bridgeListener ? '正常' : '已停止'}'
                       : '启动内核后尝试连接',
                 ),
                 StatusCard(
                   label: '微信',
                   value: snap.wechatLabel,
                   state: snap.wechatOnline ? 'ok' : 'idle',
-                  meta: snap.wechatOnline ? '桥接已识别账号窗口' : '等待桥接识别',
+                  meta: snap.wechatOnline
+                      ? '账号 ${snap.verifiedWechatAccountDisplay.isEmpty ? '已确认' : snap.verifiedWechatAccountDisplay} · 窗口 ${snap.wechatWindow.isEmpty ? '未知' : snap.wechatWindow} · 双开守卫 ${snap.wechatAccountGuard ? '已开' : '已关'}'
+                      : snap.wechatAccountIssue.isNotEmpty
+                          ? '账号未确认：${snap.wechatAccountIssue}'
+                          : '等待桥接识别',
                 ),
               ];
               if (MediaQuery.sizeOf(context).width <= 600) {
@@ -333,7 +344,9 @@ class _StatusPageState extends State<StatusPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           SizedBox(
-                              width: 58, child: Small('${item['time'] ?? ''}')),
+                              width: 58,
+                              child:
+                                  Small(formatRecentMessageTime(item['ts']))),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Column(
@@ -370,6 +383,12 @@ class _StatusPageState extends State<StatusPage> {
                   Small(_usageText()),
                   const SizedBox(height: 6),
                   Small(_careText),
+                  const SizedBox(height: 6),
+                  Small(
+                      '本次收发  收到 ${snap.gatewayStats['received'] ?? 0} · 回复 ${snap.gatewayStats['replied'] ?? 0} · 发送 ${snap.gatewayStats['sent'] ?? 0} · 失败 ${snap.gatewayStats['failed'] ?? 0}',
+                      color: (snap.gatewayStats['failed'] ?? 0) > 0
+                          ? colors.bad
+                          : colors.text2),
                 ],
               ),
             ),

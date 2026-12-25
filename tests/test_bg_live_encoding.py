@@ -29,7 +29,9 @@ class LiveEncodingTests(unittest.TestCase):
             def __init__(self, hwnd):
                 self.hwnd = hwnd
 
-            def type_text(self, text, char_gap=0, strip_unencodable=True, mode='gbk'):
+            def type_text(self, text, char_gap=0, strip_unencodable=True, mode='gbk', should_stop=None):
+                if should_stop and should_stop():
+                    return False, []
                 (state['probes'] if text == '鲸' else state['modes']).append(mode)
                 skipped = []
                 if text == '鲸' and state['probe_lost']:
@@ -129,6 +131,30 @@ class LiveEncodingTests(unittest.TestCase):
 
     def send(self, **kwargs):
         return bg.send('鲸鲸测试', chat='测试群', hwnd=4242, **kwargs)
+
+    def send_with_watch(self, watch):
+        class Scope:
+            def __enter__(self):
+                watch.start = lambda: None
+                return watch
+
+            def __exit__(self, *_args):
+                return False
+
+        with patch.object(bg, '_restore_minimized', lambda *_args, **_kwargs: Scope()):
+            return self.send()
+
+    def test_bridge_owned_activation_continues_and_completes_send(self):
+        watch = SimpleNamespace(changed=True, user_takeover=False, started_input=123)
+        self.assertEqual(self.send_with_watch(watch), (True, 'sent'))
+        self.assertEqual(self.state['sent'], ['鲸鲸测试'])
+
+    def test_user_foreground_takeover_stops_before_writing_or_sending(self):
+        watch = SimpleNamespace(changed=True, user_takeover=True, started_input=123)
+        self.assertEqual(self.send_with_watch(watch), (False, 'foreground_changed'))
+        self.assertEqual(self.state['modes'], [])
+        self.assertEqual(self.state['sent'], [])
+        self.assertEqual(self.state['text'], '')
 
     def test_ambiguous_group_navigation_is_a_terminal_identity_failure(self):
         try:
@@ -312,7 +338,7 @@ class LiveEncodingTests(unittest.TestCase):
         self.assertEqual(self.state['clears'], 0)
         self.assertEqual(self.state['sent'], [])
 
-    def test_input_in_another_foreground_app_does_not_block_encoding_recovery(self):
+    def test_other_app_input_does_not_count_as_wechat_takeover(self):
         self.state.update(foreground=9876, other_app_input=True)
         self.assertEqual(self.send(), (True, 'sent'))
         self.assertEqual(self.state['modes'], ['utf16', 'gbk'])
@@ -364,13 +390,13 @@ class LiveEncodingTests(unittest.TestCase):
         self.assertEqual(self.state['sent'], [])
         self.assertEqual(self.state['text'], '鲸')
 
-    def test_probe_that_writes_nothing_still_sends_via_uia_setvalue(self):
+    def test_probe_that_writes_nothing_stops_after_user_activity(self):
         # 探测字没打进输入框（WM_CHAR 没落到控件里），用户这时又动了一下键鼠：
-        # 以前会被当成「探测留下的脏框」拦住所有发送；框是空的就该继续走。
+        # 即使输入框仍为空，也要尊重用户接管，不能继续写入或发送。
         self.state.update(actual='utf16', probe_lost=True, uia_ok=True)
         with patch.object(bg, '_detect_char_mode_by_version', return_value='gbk'):
-            self.assertEqual(self.send(), (True, 'sent'))
-        self.assertEqual(self.state['sent'], ['鲸鲸测试'])
+            self.assertEqual(self.send(), (False, 'input_dirty'))
+        self.assertEqual(self.state['sent'], [])
         self.assertEqual(self.state['clears'], 0)
 
     def test_existing_draft_is_preserved(self):

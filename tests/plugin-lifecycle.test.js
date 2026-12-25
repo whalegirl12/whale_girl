@@ -179,6 +179,19 @@ test('撤权后：不再补 start，也不再对已撤回的旧快照执行 stop
   assert.equal(lifecycleCalls('app.stop@1').length, 0);
 });
 
+test('正常停机：仍能投递 app.stop，且关闭准入后新宿主调用被拒绝', async t => {
+  spawnLog = [];
+  const { root, server } = await boot(t);
+  install(root);
+  await waitFor(() => lifecycleCalls('app.start@1').length === 1, '先收到 app.start');
+  const closing = server.close();
+  // 停机通知与关闭准入发生在同一同步段：通知已经发出，新宿主调用不能再进入。
+  await assert.rejects(server.runtime.capabilities.invokeHost('reminders.pendingFor@1', {}), { code: 'capability_shutdown' });
+  await closing;
+  assert.equal(lifecycleCalls('app.stop@1').length, 1);
+  assert.equal(lifecycleCalls('app.stop@1')[0].id, PLUGIN_ID);
+});
+
 test('快速启用后立刻撤销：不补发 start，也不泄漏未处理异常', async t => {
   spawnLog = [];
   const { root, server } = await boot(t);

@@ -83,18 +83,33 @@ function parseStrict(raw) {
   return result;
 }
 
+// 版本规则是安装前校验、市场复验与运行期 read() 共用的唯一一份：
+// x.y.z 或 x.y.z.w，每段是 0..2147483647 的十进制整数（与启动器/运行时既有上限一致）。
+const VERSION_PART_MAX = 2147483647;
+// whale-plugin/1 在旧 4.x 代从 4.1.2 开始，正式 1.x 代从 1.0.0 开始；
+// 声明更低的最低版本意味着插件认为自己能在不支持该协议的客户端上运行。
+const APP_VERSION_FLOORS = Object.freeze({ 1: '4.1.2', 2: '1.0.0' });
+
+function parseVersion(value) {
+  if (typeof value !== 'string' || !/^\d+(?:\.\d+){2,3}$/.test(value)) return null;
+  const parts = value.split('.').map(Number);
+  return parts.every(part => Number.isInteger(part) && part <= VERSION_PART_MAX) ? parts : null;
+}
+
 function compareVersion(left, right) {
-  const parse = value => {
-    if (typeof value !== 'string' || !/^\d+(?:\.\d+){2,3}$/.test(value)) return null;
-    return value.split('.').map(Number);
-  };
-  const a = parse(left), b = parse(right);
+  const a = parseVersion(left), b = parseVersion(right);
   if (!a || !b) return null;
   for (let index = 0; index < Math.max(a.length, b.length); index++) {
     const delta = (a[index] ?? 0) - (b[index] ?? 0);
     if (delta) return Math.sign(delta);
   }
   return 0;
+}
+
+function meetsVersionFloor(value, epoch) {
+  const floor = APP_VERSION_FLOORS[epoch];
+  const compared = floor === undefined ? null : compareVersion(value, floor);
+  return compared !== null && compared >= 0;
 }
 
 const descriptorKeys = rule => ['mode', 'scope', ...(rule.intervalSeconds ? ['intervalSeconds'] : []), ...(rule.priority ? ['priority'] : [])];
@@ -156,18 +171,29 @@ function validateCommonMetadata(manifest, policy) {
     if (typeof manifest[field] !== 'string' || !manifest[field].trim() || manifest[field].trim().length > max) throw fail(`manifest_${field}_invalid`);
   }
   if (typeof manifest.description !== 'string' || manifest.description.length > policy.maxDescriptionLength) throw fail('manifest_description_invalid');
-  if (compareVersion(manifest.version, '0.0.0') === null || compareVersion(manifest.minAppVersion, '0.0.0') === null) throw fail('manifest_version_invalid');
-  if (manifest.maxAppVersion !== undefined && compareVersion(manifest.maxAppVersion, manifest.minAppVersion) < 0) throw fail('manifest_app_range_invalid');
+  if (parseVersion(manifest.version) === null || parseVersion(manifest.minAppVersion) === null) throw fail('manifest_version_invalid');
+  if (manifest.maxAppVersion !== undefined) {
+    const compared = compareVersion(manifest.maxAppVersion, manifest.minAppVersion);
+    // compareVersion 对非法格式返回 null；以前直接判 `< 0` 会把 null 当作“没倒挂”放行。
+    if (compared === null) throw fail('manifest_version_invalid');
+    if (compared < 0) throw fail('manifest_app_range_invalid');
+  }
   if (manifest.appEpoch !== undefined && ![1, 2].includes(manifest.appEpoch)) throw fail('manifest_app_epoch_invalid');
+  if (manifest.appCompatibility === undefined && !meetsVersionFloor(manifest.minAppVersion, manifest.appEpoch ?? 1)) {
+    throw fail('manifest_version_invalid');
+  }
   if (manifest.appCompatibility !== undefined) {
     if (!Array.isArray(manifest.appCompatibility) || manifest.appCompatibility.length < 1 || manifest.appCompatibility.length > 2) throw fail('manifest_app_compatibility_invalid');
     const epochs = new Set();
     for (const range of manifest.appCompatibility) {
       if (!isObject(range) || Object.keys(range).some(key => !['appEpoch', 'minAppVersion', 'maxAppVersion'].includes(key))
         || ![1, 2].includes(range.appEpoch) || epochs.has(range.appEpoch)
-        || compareVersion(range.minAppVersion, '0.0.0') === null
-        || range.maxAppVersion !== undefined && compareVersion(range.maxAppVersion, range.minAppVersion) < 0) {
+        || parseVersion(range.minAppVersion) === null || !meetsVersionFloor(range.minAppVersion, range.appEpoch)) {
         throw fail('manifest_app_compatibility_invalid');
+      }
+      if (range.maxAppVersion !== undefined) {
+        const compared = compareVersion(range.maxAppVersion, range.minAppVersion);
+        if (compared === null || compared < 0) throw fail('manifest_app_compatibility_invalid');
       }
       epochs.add(range.appEpoch);
     }
@@ -177,12 +203,14 @@ function validateCommonMetadata(manifest, policy) {
 function validateAppVersion(manifest, { appVersion, appEpoch = 1 } = {}) {
   const epoch = manifest.appEpoch ?? 1;
   const app = appVersion || require('../../package.json').version;
+  const atLeast = (left, right) => { const compared = compareVersion(left, right); return compared !== null && compared >= 0; };
+  const atMost = (left, right) => { const compared = compareVersion(left, right); return compared !== null && compared <= 0; };
   if (manifest.appCompatibility) {
     if (!manifest.appCompatibility.some(range => range.appEpoch === appEpoch
-      && compareVersion(app, range.minAppVersion) >= 0
-      && (range.maxAppVersion === undefined || compareVersion(app, range.maxAppVersion) <= 0))) throw fail('app_version_incompatible');
-  } else if (epoch !== appEpoch || compareVersion(app, manifest.minAppVersion) < 0
-    || manifest.maxAppVersion !== undefined && compareVersion(app, manifest.maxAppVersion) > 0) throw fail('app_version_incompatible');
+      && atLeast(app, range.minAppVersion)
+      && (range.maxAppVersion === undefined || atMost(app, range.maxAppVersion)))) throw fail('app_version_incompatible');
+  } else if (epoch !== appEpoch || !atLeast(app, manifest.minAppVersion)
+    || manifest.maxAppVersion !== undefined && !atMost(app, manifest.maxAppVersion)) throw fail('app_version_incompatible');
 }
 
 function validateManifestShape(manifest) {
@@ -384,5 +412,5 @@ function validateThemeManifest(raw, { appVersion, appEpoch = 1, entryBytes } = {
   return manifest;
 }
 
-module.exports = { registry, parseStrict, validateManifest, validateThemeManifest, validateProviderInterval, validateAgentToolManifest, validateSettings,
+module.exports = { registry, parseStrict, validateManifest, validateThemeManifest, validateAppVersion, validateProviderInterval, validateAgentToolManifest, validateSettings,
   validateSettingsSchema, validateSchemaValue, compareVersion, annotationError, CHAT_DATA_PROVIDERS, declaresChatData };

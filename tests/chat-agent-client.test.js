@@ -183,3 +183,41 @@ test('普通聊天仍会识别跑飞正文并用保守参数重试', async () =>
   assert.equal('presence_penalty' in retry, false);
   assert.ok(retry.max_tokens >= 900);
 });
+
+
+const weatherRequest = '<｜DSML｜calls>\n<｜DSML｜invoke name="context_lookup"><｜DSML｜parameter name="kind" string="true">weather</｜DSML｜parameter><｜DSML｜parameter name="city" string="true">杭州</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜calls>';
+
+for (const native of [false, true]) test(`DSML weather requests use the validated tool loop, native=${native}`, async () => {
+  let steps = 0;
+  const calls = [];
+  const raw = { finishReason: 'stop', message: { role: 'assistant', content: weatherRequest } };
+  const llm = native ? {
+    supportsAgentTools: () => true,
+    async completeAgent() { return ++steps === 1 ? raw : { finishReason: 'stop', message: { role: 'assistant', content: FINAL } }; },
+  } : createChatAgentClient(makeClient([weatherRequest, FINAL]).client);
+  const answer = await runAgentLoop({ llm, turns: [], tools: [{
+    name: 'context_lookup', description: '天气',
+    parameters: { type: 'object', properties: { kind: { type: 'string', enum: ['weather'] }, city: { type: 'string' } }, required: ['kind'], additionalProperties: false },
+    execute(args) { calls.push(args); return { weather: '晴' }; },
+  }] });
+  assert.equal(answer, FINAL);
+  assert.deepEqual(calls, [{ kind: 'weather', city: '杭州' }]);
+});
+
+test('incomplete, malformed, unknown and unapproved DSML never execute or leak control markup', async t => {
+  for (const [label, content] of [
+    ['reported truncation', '<｜DSML｜ calls>\n<｜DSML｜ invoke name="context_lookup"> <｜DSML｜ parameter name="kind" string="true">weather</｜DSML｜ parame ✨'],
+    ['trailing text', weatherRequest + ' ✨'],
+    ['unknown tool', weatherRequest.replace('context_lookup', 'missing')],
+    ['duplicate parameter', weatherRequest.replace('</｜DSML｜invoke>', '<｜DSML｜parameter name="kind" string="true">time</｜DSML｜parameter></｜DSML｜invoke>')],
+    ['bad value', weatherRequest.replace('string="true">weather', 'string="false">weather')],
+    ['JSON format', weatherRequest.replace('string="true">weather', 'string="false">"weather"')],
+  ]) await t.test(label, async () => {
+    const { client } = makeClient([content]);
+    await assert.rejects(runAgentLoop({ llm: createChatAgentClient(client), turns: [], tools: [] }), error => {
+      assert.match(error.code, /^agent_/);
+      assert.doesNotMatch(error.userMessage, /DSML|weather|context_lookup/);
+      return true;
+    });
+  });
+});

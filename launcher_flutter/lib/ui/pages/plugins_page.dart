@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:crypto/crypto.dart';
 import 'package:archive/archive.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -9,16 +10,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../app/launcher_controller.dart';
+import '../../app/theme/theme_settings_drafts.dart';
 import '../../app/launcher_theme.dart';
 import '../../data/api/launcher_api.dart';
 import '../../data/plugins/plugin_market_category.dart';
 import '../../data/plugins/plugin_market_service.dart';
+import '../../data/theme/launcher_theme_package.dart';
+import 'theme_application_flow.dart';
+import '../../ui/widgets/theme_package_preview.dart';
 import '../../ui/tokens/launcher_tokens.dart';
 import '../../ui/widgets/launcher_widgets.dart';
 import '../../ui/widgets/plugin_settings_form.dart';
 import '../../ui/widgets/plugin_readme_view.dart';
 import '../../ui/widgets/plugin_market_layout.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import '../widgets/launcher_markdown.dart';
 import '../../data/plugins/plugin_settings_validation.dart';
 
 part 'sticker_pack_market.dart';
@@ -80,7 +85,7 @@ class _PluginsPageState extends State<PluginsPage> {
   Map<String, dynamic> _settingsValue = {};
   final _listScroll = ScrollController();
   final _detailScroll = ScrollController();
-  final _settingsKey = GlobalKey<_PluginSettingsDialogState>();
+  final _settingsKey = GlobalKey<PluginSettingsEditorState>();
   PersonaCatalogEntry? _detailPersona;
   _StickerPackManifest? _detailStickerPack;
   _StickerPackPreview? _stickerPreview;
@@ -861,6 +866,7 @@ class _PluginsPageState extends State<PluginsPage> {
   Future<void> _togglePlugins() async {
     if (_busyId != null || !_featuresLoaded) return;
     final target = !_pluginsEnabled;
+    if (!target && !await AutoSaveForm.flushAll()) return;
     setState(() => _busyId = 'feature-switch');
     try {
       final result = await c.api
@@ -1141,7 +1147,7 @@ class _PluginsPageState extends State<PluginsPage> {
         return;
       }
       if (!mounted) return;
-      final bundle = market.validatePackageFile(file.path);
+      final bundle = market.validatePackageFile(file.path, hostVersion: c.version);
       final existing = _installedFor(bundle.manifest.id);
       final confirmed = await showAppDialog(
         context,
@@ -1154,7 +1160,23 @@ class _PluginsPageState extends State<PluginsPage> {
         cancel: '取消',
       );
       if (!confirmed) return;
-      await market.install(bundle, replaceExisting: existing != null);
+      final installed = await market.install(bundle,
+          replaceExisting: existing != null, hostVersion: c.version);
+      if (!mounted) return;
+      if (installed.manifest.isTheme) {
+        // 本地包已通过校验，确认应用无需等待在线目录。
+        setState(() {
+          _installed = [
+            ..._installed.where((item) => item.id != installed.id),
+            installed
+          ];
+          _installedView = true;
+          _section = _MarketSection.themes;
+          _status = '已安装 ${installed.manifest.name}。可在「外观与主题」中切换。';
+        });
+        await _enablePlugin(installed);
+        return;
+      }
       await _refresh();
       if (!mounted) return;
       setState(() => _status = '已安装 ${bundle.manifest.name}。');
@@ -1203,8 +1225,9 @@ class _PluginsPageState extends State<PluginsPage> {
       await _showDisclaimerGate();
       if (!_disclaimerAccepted) return;
     }
-    if (!_compatible(entry.manifest)) {
-      setState(() => _status = '此版本与你的鲸鲸不兼容');
+    final incompatibility = _incompatibility(entry.manifest);
+    if (incompatibility != null) {
+      setState(() => _status = incompatibility);
       return;
     }
     final existing = _installedFor(entry.id);
@@ -1237,9 +1260,11 @@ class _PluginsPageState extends State<PluginsPage> {
       _status = '正在下载并校验 ${entry.name}…';
     });
     try {
-      final bundle = await market.downloadPackage(entry);
+      final bundle =
+          await market.downloadPackage(entry, hostVersion: c.version);
       if (!mounted) return;
-      await market.install(bundle, replaceExisting: existing != null);
+      await market.install(bundle,
+          replaceExisting: existing != null, hostVersion: c.version);
       await _refresh();
       if (!mounted) return;
       setState(() => _status = '已安装 ${entry.name}，当前未启用。');
@@ -1275,6 +1300,116 @@ class _PluginsPageState extends State<PluginsPage> {
   int _compareVersions(String left, String right) =>
       comparePluginVersions(left, right);
 
+  Future<PluginInstallPermissions?> _choosePluginPermissions(
+      InstalledPlugin item) async {
+    final manifest = item.manifest;
+    final providers = manifest.provides.keys.toSet();
+    // 普通宿主调用默认勾选；发图与语音封面会触达微信外部副作用，必须由用户单独勾选。
+    // 不勾选时不会出现在 approvedCalls 中，非 UI 调用默认也不授予它们。
+    final calls = manifest.calls
+        .where((call) => !pluginIndependentlyApprovedCalls.contains(call))
+        .toSet();
+    final dataAccess = manifest.dataAccess.toSet();
+    final hasIndependentCalls =
+        manifest.calls.any(pluginIndependentlyApprovedCalls.contains);
+    var fullAccess = false;
+    var chatAccess = false;
+    return showDialog<PluginInstallPermissions>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, update) => LauncherDialog(
+          width: 620,
+          danger: manifest.requiresFullAccess || manifest.requiresChatAccess,
+          title: H2('${item.enabled ? '更新权限' : '启用'} ${manifest.name}'),
+          actions: [
+            LauncherButton('取消', onPressed: () => Navigator.pop(dialogContext)),
+            LauncherButton('保存选择并启用',
+                kind: LauncherButtonKind.primary,
+                onPressed: (!manifest.requiresFullAccess || fullAccess) &&
+                        (!manifest.requiresChatAccess || chatAccess)
+                    ? () {
+                        Navigator.pop(
+                            dialogContext,
+                            PluginInstallPermissions(
+                              fullAccessApproved: fullAccess,
+                              chatAccessApproved: chatAccess,
+                              approvedProviders:
+                                  providers.toList(growable: false),
+                              approvedCalls: calls.toList(growable: false),
+                              approvedDataAccess:
+                                  dataAccess.toList(growable: false),
+                            ));
+                      }
+                    : null),
+          ],
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Small(manifest.requiresFullAccess
+                ? '4 级 Node 插件会以当前用户权限运行，可访问文件、网络和启动进程；下方选择只限制宿主能力，不能撤销系统权限。'
+                : '默认勾选清单声明的权限。取消单项后，宿主将拒绝对应调用或数据访问。'),
+            if (hasIndependentCalls) ...[
+              const SizedBox(height: 6),
+              const Small(
+                  'message.sendImage@1（排队发送图片）与 message.sendCover@1（排队发送语音封面）属于独立授权：默认不勾选，只有你明确勾选后才会授权；排队不等于已送达，可能产生外部副作用。'),
+            ],
+            if (manifest.requiresFullAccess)
+              LauncherCheckbox(
+                value: fullAccess,
+                label: '我确认授予完整系统权限',
+                onChanged: (value) => update(() => fullAccess = value),
+              ),
+            if (manifest.requiresChatAccess)
+              LauncherCheckbox(
+                value: chatAccess,
+                label: '我确认允许访问聊天数据',
+                onChanged: (value) => update(() => chatAccess = value),
+              ),
+            if (providers.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const H2('扩展点'),
+              for (final key in manifest.provides.keys)
+                LauncherCheckbox(
+                  value: providers.contains(key),
+                  label: key,
+                  onChanged: (value) => update(
+                      () => value ? providers.add(key) : providers.remove(key)),
+                ),
+            ],
+            if (manifest.calls.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const H2('宿主调用'),
+              for (final key in manifest.calls)
+                LauncherCheckbox(
+                  value: calls.contains(key),
+                  label: switch (key) {
+                    'message.sendCover@1' =>
+                      '$key（独立授权：向微信排队发送语音封面，需手动勾选）',
+                    'message.sendImage@1' =>
+                      '$key（独立授权：向微信排队发送图片，需手动勾选）',
+                    _ => key,
+                  },
+                  onChanged: (value) =>
+                      update(() => value ? calls.add(key) : calls.remove(key)),
+                ),
+            ],
+            if (dataAccess.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const H2('额外数据访问'),
+              for (final key in manifest.dataAccess)
+                LauncherCheckbox(
+                  value: dataAccess.contains(key),
+                  label: key,
+                  onChanged: (value) => update(() =>
+                      value ? dataAccess.add(key) : dataAccess.remove(key)),
+                ),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+
   Future<void> _enablePlugin(InstalledPlugin item) async {
     if (!_pluginsEnabled) {
       if (mounted) setState(() => _status = '请先启用插件、人设与主题总开关。');
@@ -1282,57 +1417,28 @@ class _PluginsPageState extends State<PluginsPage> {
     }
     final manifest = item.manifest;
     if (manifest.isTheme) {
-      if (manifest.isExecutableTheme) {
-        final approved = await showAppDialog(
-          context,
-          title: '应用可执行主题',
-          body: '这个 1 级主题会在启动器页面中运行包内 Dart/Flutter Widget、'
-              'HTML 与脚本，并加载包内背景图片。\n\n'
-              '运行环境不会自动获得宿主文件、网络或方法通道权限；'
-              '但主题内容仍由插件作者提供，请只应用你信任的包。',
-          confirm: '允许并应用',
-          cancel: '取消',
-          danger: true,
+      setState(() => _busyId = item.id);
+      try {
+        final applied = await applyInstalledThemeFromUi(
+          context: context,
+          controller: c,
+          item: item,
         );
-        if (!approved || !mounted) return;
+        if (!applied || !mounted) return;
+        await _refresh();
+        if (mounted) setState(() => _status = '已选中主题 ${manifest.name}。');
+      } catch (error) {
+        if (mounted) setState(() => _status = '应用主题失败：$error');
+      } finally {
+        if (mounted) setState(() => _busyId = null);
       }
-      await market.enable(item.id);
-      await c.applyThemePackage(
-        item.id,
-        item.bundle.entryBytes,
-        installDirectory: item.installDirectory,
-      );
-      await _refresh();
-      if (mounted) setState(() => _status = '已选中主题 ${manifest.name}。');
       return;
     }
-    final warnings = <String>[
-      if (manifest.provides.isNotEmpty)
-        '扩展点：${manifest.provides.keys.join('、')}',
-      if (manifest.calls.isNotEmpty) '宿主调用：${manifest.calls.join('、')}',
-      if (manifest.dataAccess.isNotEmpty)
-        '数据访问：${manifest.dataAccess.join('、')}',
-      if (manifest.requiresFullAccess) '此插件是 4 级 Node，以当前用户权限执行，不是沙箱。',
-      if (manifest.requiresChatAccess) '此插件会读取当前聊天内容，可能在发送前改写回复。',
-    ].join('\n');
-    final confirmed = await showAppDialog(
-      context,
-      title: '${item.enabled ? '更新权限并启用' : '启用'} ${manifest.name}',
-      body: '$warnings\n\n停用权限不能撤销插件已经产生的副作用。',
-      confirm: manifest.requiresFullAccess ? '确认完整权限并启用' : '确认并启用',
-      cancel: '取消',
-      danger: manifest.requiresFullAccess || manifest.requiresChatAccess,
-    );
-    if (!confirmed || !mounted) return;
+    final permissions = await _choosePluginPermissions(item);
+    if (permissions == null || !mounted) return;
     setState(() => _busyId = item.id);
     try {
-      await market.enable(
-        item.id,
-        PluginInstallPermissions(
-          fullAccessApproved: manifest.requiresFullAccess,
-          chatAccessApproved: manifest.requiresChatAccess,
-        ),
-      );
+      await market.enableForHost(item.id, c.version, permissions);
       await _refresh();
       if (mounted) setState(() => _status = '已启用 ${manifest.name}。');
     } catch (error) {
@@ -1343,7 +1449,44 @@ class _PluginsPageState extends State<PluginsPage> {
     }
   }
 
+  Future<void> _rollbackTheme(InstalledPlugin item) async {
+    final confirmed = await showAppDialog(
+      context,
+      title: '恢复上一版主题',
+      body: '恢复 ${item.manifest.name} 的上一版？主题偏好数据会保留。'
+          '恢复后可点击应用重新确认权限并显示界面。',
+      confirm: '恢复上一版',
+      cancel: '取消',
+    );
+    if (!confirmed || !mounted) return;
+    if (c.activeThemePluginId == item.id && !await AutoSaveForm.flushAll()) {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busyId = item.id);
+    try {
+      final restored = await market.rollbackTheme(item.id);
+      if (c.activeThemePluginId == item.id) {
+        await c.clearThemePackage();
+      }
+      await _refresh();
+      if (mounted) {
+        setState(() => _status =
+            '已恢复 ${item.manifest.name} v${restored.manifest.version}，点击启用后应用。');
+      }
+    } catch (error) {
+      if (mounted) setState(() => _status = '恢复上一版失败：$error');
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
   Future<void> _disablePlugin(InstalledPlugin item) async {
+    if (item.manifest.isTheme &&
+        c.activeThemePluginId == item.id &&
+        !await AutoSaveForm.flushAll()) {
+      return;
+    }
     setState(() => _busyId = item.id);
     try {
       await market.disable(item.id);
@@ -1370,6 +1513,11 @@ class _PluginsPageState extends State<PluginsPage> {
       danger: true,
     );
     if (!confirmed) return;
+    if (item.manifest.isTheme &&
+        c.activeThemePluginId == item.id &&
+        !await AutoSaveForm.flushAll()) {
+      return;
+    }
     setState(() => _busyId = item.id);
     try {
       if (item.manifest.isTheme && c.activeThemePluginId == item.id) {
@@ -1475,7 +1623,12 @@ class _PluginsPageState extends State<PluginsPage> {
 
   Widget _detailPage(PluginCatalogEntry entry) {
     final installed = _installedFor(entry.id);
+    final theme = installed != null && installed.manifest.isTheme
+        ? LauncherThemePackage.parse(installed.bundle.entryBytes,
+            allowExecutable: installed.manifest.isExecutableTheme)
+        : null;
     final compatible = _compatible(entry.manifest);
+    final incompatibility = _incompatibility(entry.manifest);
     final enabled = installed != null && _effectiveEnabled(installed);
     return _secondary(
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1493,6 +1646,11 @@ class _PluginsPageState extends State<PluginsPage> {
           current: installed?.manifest.version,
           newer: installed != null &&
               _compareVersions(entry.version, installed.manifest.version) > 0),
+      if (installed != null && theme != null)
+        ThemePackagePreview(
+          theme: theme,
+          previewBytes: themePreviewBytes(theme, installed.bundle.files),
+        ),
       Wrap(spacing: 8, runSpacing: 8, children: [
         _marketPrimary(entry),
         LauncherButton('设置',
@@ -1511,11 +1669,19 @@ class _PluginsPageState extends State<PluginsPage> {
                 : () => enabled
                     ? _disablePlugin(installed)
                     : _enablePlugin(installed)),
+        if (installed != null && installed.manifest.isTheme)
+          LauncherButton('恢复上一版',
+              onPressed:
+                  _busyId != null ? null : () => _rollbackTheme(installed)),
         LauncherButton('卸载',
             onPressed: installed == null || _busyId != null
                 ? null
                 : () => _uninstallPlugin(installed)),
       ]),
+      if (incompatibility != null) ...[
+        const SizedBox(height: 8),
+        Small(incompatibility),
+      ],
       const SizedBox(height: 12),
       const H2('README'),
       const SizedBox(height: 2),
@@ -1791,13 +1957,17 @@ class _PluginsPageState extends State<PluginsPage> {
       if (_settingsItem != null)
         Positioned.fill(
             child: _secondary(
-                _PluginSettingsDialog(
+                PluginSettingsEditor(
                     key: _settingsKey,
                     item: _settingsItem!,
                     current: _settingsValue,
+                    drafts: c.themeSettingsDrafts,
                     save: (settings) =>
                         market.saveSettings(_settingsItem!.id, settings),
-                    onClose: () => setState(() => _settingsItem = null),
+                    onClose: () {
+                      _settingsKey.currentState?.discardDraft();
+                      setState(() => _settingsItem = null);
+                    },
                     onSaved: () => setState(() {
                           _status = '设置已保存';
                           _settingsItem = null;
@@ -1813,9 +1983,8 @@ class _PluginsPageState extends State<PluginsPage> {
                 children: [
               H1(_documentTitle!),
               const SizedBox(height: 12),
-              MarkdownBody(
+              LauncherMarkdown(
                   data: _documentText,
-                  selectable: true,
                   imageBuilder: (uri, title, alt) => Small(alt ?? '图片'),
                   onTapLink: (text, href, title) async {
                     try {
@@ -1906,8 +2075,9 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Widget _marketMenu() {
-    return PopupMenuButton<(_MarketAction, String?)>(
+    return LauncherMenu<(_MarketAction, String?)>(
       tooltip: '更多操作',
+      menuWidth: 230,
       onSelected: (selection) {
         switch (selection.$1) {
           case _MarketAction.refresh:
@@ -1920,28 +2090,28 @@ class _PluginsPageState extends State<PluginsPage> {
             _showDocument(selection.$2!);
         }
       },
-      itemBuilder: (_) => [
-        PopupMenuItem(
+      items: [
+        LauncherMenuItem(
           value: (_MarketAction.refresh, null),
           enabled: !_loading && !_stickerLoading && _stickerBusyId == null,
           child: const Text('刷新目录'),
         ),
-        PopupMenuItem(
+        LauncherMenuItem(
           value: (_MarketAction.installLocal, null),
           enabled: _busyId == null && _stickerBusyId == null,
           child: const Text('从本地安装…'),
         ),
         if (!_showStickerPacks)
-          PopupMenuItem(
+          LauncherMenuItem(
             value: (_MarketAction.togglePlugins, null),
             enabled: _featuresLoaded && _busyId == null,
             child: Text(
               _pluginsEnabled ? '暂停插件、人设与主题' : '启用插件、人设与主题',
             ),
           ),
-        const PopupMenuDivider(),
+        const LauncherMenuItem.divider(),
         for (final name in _documents)
-          PopupMenuItem(
+          LauncherMenuItem(
             value: (_MarketAction.document, name),
             child: Text(name),
           ),
@@ -1961,21 +2131,21 @@ class _PluginsPageState extends State<PluginsPage> {
   }
 
   Widget _pluginCategoryMenu() {
-    return PopupMenuButton<int>(
+    return LauncherMenu<int>(
       tooltip: '按用途筛选',
       onSelected: (index) {
         _resetListScroll();
         setState(() => _pluginCategory =
             index < 0 ? null : PluginMarketCategory.values[index]);
       },
-      itemBuilder: (_) => [
-        CheckedPopupMenuItem(
+      items: [
+        LauncherMenuItem(
           value: -1,
           checked: _pluginCategory == null,
           child: const Text('全部用途'),
         ),
         for (final category in PluginMarketCategory.values)
-          CheckedPopupMenuItem(
+          LauncherMenuItem(
             value: category.index,
             checked: _pluginCategory == category,
             child: Text(category.label),
@@ -2117,8 +2287,10 @@ class _PluginsPageState extends State<PluginsPage> {
     return grid;
   }
 
-  bool _compatible(PluginManifest manifest) =>
-      _compareVersions(c.version, manifest.minAppVersion) >= 0;
+  String? _incompatibility(PluginManifest manifest) => manifest
+      .hostCompatibilityError(c.version, appEpoch: pluginHostAppEpoch);
+
+  bool _compatible(PluginManifest manifest) => _incompatibility(manifest) == null;
   Widget _marketPrimary(PluginCatalogEntry entry) {
     final installed = _installedFor(entry.id);
     if (_busyId == entry.id) {
@@ -2127,7 +2299,15 @@ class _PluginsPageState extends State<PluginsPage> {
           height: 13,
           child: CircularProgressIndicator(strokeWidth: 1.5));
     }
-    if (!_compatible(entry.manifest)) return const Small('此版本与你的鲸鲸不兼容');
+    final incompatibility = _incompatibility(entry.manifest);
+    // 卡片底栏由「活动区 + 主操作」共用，这里保持短标签，完整原因放在悬浮提示与详情页。
+    if (incompatibility != null) {
+      return Tooltip(
+          message: incompatibility,
+          child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 6),
+              child: Small('不兼容')));
+    }
     if (installed != null &&
         installed.manifest.author.trim().toLowerCase() !=
             entry.author.trim().toLowerCase()) {
@@ -2591,31 +2771,55 @@ extension<T> on Iterable<T> {
   }
 }
 
-class _PluginSettingsDialog extends StatefulWidget {
-  const _PluginSettingsDialog(
+class PluginSettingsEditor extends StatefulWidget {
+  const PluginSettingsEditor(
       {super.key,
       required this.item,
       required this.current,
+      required this.drafts,
       required this.save,
       required this.onClose,
       required this.onSaved});
   final InstalledPlugin item;
   final Map<String, dynamic> current;
+  final ThemeSettingsDrafts drafts;
   final Future<void> Function(Map<String, dynamic>) save;
   final VoidCallback onClose, onSaved;
   @override
-  State<_PluginSettingsDialog> createState() => _PluginSettingsDialogState();
+  State<PluginSettingsEditor> createState() => PluginSettingsEditorState();
 }
 
-class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
+class PluginSettingsEditorState extends State<PluginSettingsEditor> {
   bool _raw = false;
+  void discardDraft() => widget.drafts.close(_draftScope);
+  late final String _draftScope = _scope();
+
+  String _scope() {
+    final schema = widget.item.manifest.settingsSchema;
+    final digest = sha256
+        .convert(utf8.encode(jsonEncode(schema ?? const <String, dynamic>{})))
+        .toString()
+        .substring(0, 16);
+    return 'launcher/plugin-settings/${widget.item.id}/$digest';
+  }
+
   @override
   void initState() {
     super.initState();
+    final initialRaw =
+        const JsonEncoder.withIndent('  ').convert(widget.current);
+    widget.drafts.open(_draftScope, <String, Object?>{'raw': initialRaw});
+    final draft = widget.drafts.read(_draftScope);
+    _editor.text = '${draft['raw'] ?? initialRaw}';
+    _editor.addListener(_stageRawDraft);
     final schema = widget.item.manifest.settingsSchema;
     if (schema != null) {
       try {
-        validatePluginSettings(schema, widget.current);
+        final value = jsonDecode(_editor.text);
+        if (value is! Map<String, dynamic>) {
+          throw const FormatException('设置必须是 JSON 对象');
+        }
+        validatePluginSettings(schema, value);
       } on FormatException catch (error) {
         _raw = true;
         _error = '当前设置不符合插件声明，已保留原始 JSON：${error.message}';
@@ -2625,10 +2829,15 @@ class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
 
   late final _editor = TextEditingController(
       text: const JsonEncoder.withIndent('  ').convert(widget.current));
+  void _stageRawDraft() {
+    widget.drafts.replace(_draftScope, <String, Object?>{'raw': _editor.text});
+  }
+
   bool _busy = false;
   String? _error;
   @override
   void dispose() {
+    _editor.removeListener(_stageRawDraft);
     _editor.dispose();
     super.dispose();
   }
@@ -2646,7 +2855,12 @@ class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
       }
       final schema = widget.item.manifest.settingsSchema;
       if (schema != null) validatePluginSettings(schema, value);
-      await widget.save(value);
+      final submitted = Map<String, dynamic>.from(value);
+      final submittedRaw = _editor.text;
+      await widget.save(submitted);
+      final latest = widget.drafts.read(_draftScope);
+      widget.drafts.commit(_draftScope, <String, Object?>{'raw': submittedRaw});
+      widget.drafts.update(_draftScope, latest);
       if (mounted) widget.onSaved();
     } catch (error) {
       if (mounted) setState(() => _error = '保存失败：$error');
@@ -2704,8 +2918,10 @@ class _PluginSettingsDialogState extends State<_PluginSettingsDialog> {
                   schema: widget.item.manifest.settingsSchema!,
                   value: jsonDecode(_editor.text) as Map<String, dynamic>,
                   enabled: !_busy,
-                  onChanged: (value) => _editor.text =
-                      const JsonEncoder.withIndent('  ').convert(value))
+                  onChanged: (value) {
+                    _editor.text =
+                        const JsonEncoder.withIndent('  ').convert(value);
+                  })
             else
               SizedBox(
                   height: 240,

@@ -80,6 +80,13 @@ class WindowAccountMatchTest(unittest.TestCase):
         with patch.object(proc_files, 'open_files', return_value=None):
             self.assertIsNone(bot._window_account_matches(4321))
 
+    def test_probe_runtime_error_means_unknown_account(self):
+        bot = _FakeBot('wxid_aaa_1234')
+        budget = Mock()
+        budget.query.side_effect = RuntimeError('SystemExtendedHandleInformation buffer too big')
+        with patch.object(proc_files, 'current_budget', return_value=budget):
+            self.assertIsNone(bot._window_account_matches(4321))
+
     def test_owner_of_the_account_database_matches(self):
         account_dir = os.path.join('root', 'xwechat_files', 'wxid_aaa_1234')
         db = os.path.join(account_dir, 'db_storage', 'message', 'message_0.db')
@@ -191,6 +198,17 @@ class MultiAccountTests(unittest.TestCase):
         self.assertEqual(self.calls, [1, 2, 3, 4, 5])
         self.probe._hot_activate_accessibility.assert_not_called()
         self.bot.rebind_uia.assert_not_called()
+
+    def test_process_enumeration_runtime_error_means_unknown_accounts(self):
+        sys.modules['psutil'].process_iter = Mock(
+            side_effect=RuntimeError('SystemExtendedHandleInformation buffer too big'))
+        self.assertIsNone(self.bot._logged_in_account_dirs())
+
+    def test_account_probe_runtime_error_means_unknown_accounts(self):
+        self.files = {1: ['chosen']}
+        with patch.object(proc_files, 'open_files',
+                          side_effect=RuntimeError('SystemExtendedHandleInformation buffer too big')):
+            self.assertIsNone(self.bot._logged_in_account_dirs())
 
 
 if __name__ == '__main__':

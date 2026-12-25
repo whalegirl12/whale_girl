@@ -72,9 +72,9 @@ test('contacts.list@1 在缓存缺失时返回空结构而不是抛错', async t
   }
   assert.deepEqual(await empty.invokeHost('contacts.list@1', {}),
     { ok: true, account: '', updatedAt: 0, total: 0, items: [] });
-  // 非对象输入按「没传参数」处理：读操作返回全量，不该让调用方拿异常。
-  assert.deepEqual(await dispatcher.invokeHost('contacts.list@1', 'not-an-object'),
-    await dispatcher.invokeHost('contacts.list@1', {}));
+  // 输入契约收紧后，非对象输入在准入阶段就拒绝，不再当成 {} 静默返回全量。
+  await assert.rejects(dispatcher.invokeHost('contacts.list@1', 'not-an-object'),
+    { code: 'invalid_host_capability_input' });
 });
 
 test('contacts.get@1 精确匹配 wxid、兼容账号目录名后缀，缺参报错', async t => {
@@ -97,4 +97,17 @@ test('contacts.search@1 行为保持不变：type=friend 仍等同 all', async t
   assert.equal(all.items.length, 3);
   const groups = await dispatcher.invokeHost('contacts.search@1', { type: 'group' });
   assert.equal(groups.items.length, 1);
+});
+
+test('contacts.search@1 type=user 只返回用户，不再被静默降级成 all', async t => {
+  const { dispatcher } = fixture(t);
+  const users = await dispatcher.invokeHost('contacts.search@1', { type: 'user' });
+  assert.deepEqual(users.items.map(item => item.wxid), ['wxid_alice', 'wxid_bob']);
+  assert.equal(users.items.some(item => item.isGroup), false);
+  assert.equal(users.total, 3, 'total 仍是缓存总量，与 contacts.list 一致');
+
+  const filtered = await dispatcher.invokeHost('contacts.search@1', { type: 'user', q: '鲍' });
+  assert.deepEqual(filtered.items.map(item => item.wxid), ['wxid_bob']);
+  const all = await dispatcher.invokeHost('contacts.search@1', { type: 'all' });
+  assert.equal(all.items.length, 3);
 });

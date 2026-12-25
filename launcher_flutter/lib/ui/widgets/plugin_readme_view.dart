@@ -2,10 +2,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../data/plugins/plugin_market_service.dart';
-import '../../app/launcher_theme.dart';
+import 'launcher_markdown.dart';
 
 bool isPluginReadmeLinkAllowed(String? href) {
   final uri = Uri.tryParse(href ?? '');
@@ -109,69 +108,8 @@ class _PluginReadmeViewState extends State<PluginReadmeView> {
           ]);
         }
         if (!snapshot.hasData) return const Text('正在读取图文介绍…');
-        final theme =
-            context.dependOnInheritedWidgetOfExactType<LauncherTheme>();
-        final colors = theme?.colors;
-        final tokens = theme?.tokens;
-        final base = TextStyle(
-            fontFamily: theme?.tokens.fontFamily ?? 'Microsoft YaHei UI',
-            fontFamilyFallback: const [
-              'Microsoft YaHei UI',
-              'Segoe UI Symbol',
-              'Segoe UI'
-            ],
-            color: colors?.text2);
-        final style = MarkdownStyleSheet(
-          p: base.copyWith(
-              fontSize: tokens?.font('body', 12, 'size') ?? 12,
-              height: tokens?.font('body', 1.6, 'lineHeight') ?? 1.6,
-              letterSpacing: tokens?.font('body', 0, 'letterSpacing') ?? 0,
-              color: colors?.text2),
-          h1: base.copyWith(
-              fontSize: tokens?.font('title', 24, 'size') ?? 24,
-              fontWeight: tokens?.fontWeight('title', 600) ?? FontWeight.w600,
-              color: colors?.text),
-          h2: base.copyWith(
-              fontSize: tokens?.font('title', 19, 'size') ?? 19,
-              fontWeight: tokens?.fontWeight('title', 600) ?? FontWeight.w600,
-              color: colors?.text),
-          h3: base.copyWith(
-              fontSize: tokens?.font('title', 16, 'size') ?? 16,
-              fontWeight: tokens?.fontWeight('title', 600) ?? FontWeight.w600,
-              color: colors?.text),
-          a: base.copyWith(
-              color: colors?.accent, decoration: TextDecoration.underline),
-          code: base.copyWith(
-              fontFamily: 'Consolas',
-              fontSize: tokens?.font('code', 12, 'size') ?? 12,
-              fontWeight: tokens?.fontWeight('code', 400) ?? FontWeight.w400,
-              color: colors?.text),
-          codeblockDecoration: BoxDecoration(
-              color: colors?.fieldBg,
-              border: Border.all(color: colors?.line ?? Colors.grey),
-              borderRadius: BorderRadius.circular(6)),
-          codeblockPadding: const EdgeInsets.all(12),
-          strong: base.copyWith(fontWeight: FontWeight.w600),
-          em: base.copyWith(fontStyle: FontStyle.italic),
-          listBullet: base.copyWith(color: colors?.text2, fontSize: 12),
-          tableHead: base.copyWith(
-              color: colors?.text,
-              fontSize: tokens?.font('table', 12, 'size') ?? 12,
-              fontWeight: tokens?.fontWeight('table', 600) ?? FontWeight.w600),
-          tableBody: base.copyWith(
-              color: colors?.text2,
-              fontSize: tokens?.font('table', 12, 'size') ?? 12,
-              fontWeight: tokens?.fontWeight('table', 400) ?? FontWeight.w400),
-          tableBorder: TableBorder.all(color: colors?.line ?? Colors.grey),
-          blockSpacing: 10,
-          tableCellsPadding:
-              const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        );
-        return MarkdownBody(
-          styleSheet: style,
-          softLineBreak: true,
+        return LauncherMarkdown(
           data: utf8.decode(snapshot.data!).replaceFirst('\uFEFF', ''),
-          selectable: true,
           onTapLink: (text, href, title) => _openLink(href),
           imageBuilder: (uri, title, alt) {
             final source = uri.toString();

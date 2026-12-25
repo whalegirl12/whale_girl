@@ -50,27 +50,47 @@ function sendFacts(target = {}) {
  * @param {object} config 当前配置
  * @param {object} target 标准化消息（chatId/chatType/chatTitle/platform）或显式事实（id/names/isGroup/platform）
  */
-function sendDenial(config = {}, target = {}) {
+function sendDenial(config = {}, target = {}, contacts = null) {
   const cfg = config && typeof config === 'object' ? config : {};
   const { id, names, isGroup, platform } = sendFacts(target);
   const key = id.toLowerCase();
   const wechat = platform === 'wechat';
+  // 三号合一：名单/禁言里可能写的是自定义微信号或昵称/备注；有联系人缓存时，
+  // 把目标与配置条目都归一到同一个联系人再比较。没传缓存时保持旧的字面量规则。
+  const contact = contacts && typeof contacts.get === 'function' && id ? contacts.get(id) : null;
+  const canonicalKey = String(contact?.wxid || '').trim().toLowerCase() || key;
+  const forms = new Set([key, canonicalKey].filter(Boolean));
+  if (contact) {
+    [contact.wechatId, contact.name, contact.remark, contact.label].forEach((value) => {
+      const folded = String(value || '').trim().toLowerCase();
+      if (folded) forms.add(folded);
+    });
+  }
+  const sameContact = (entry) => {
+    const text = String(entry || '').trim();
+    if (!text) return false;
+    const folded = text.toLowerCase();
+    if (forms.has(folded)) return true;
+    if (!contact || typeof contacts?.get !== 'function') return false;
+    const other = contacts.get(text);
+    return Boolean(other?.wxid && String(other.wxid).trim().toLowerCase() === canonicalKey);
+  };
   const blocked = cfg.group?.mutedGroups;
   if ((wechat || isGroup) && Array.isArray(blocked) && blocked.some((value) => {
     const entry = String(value || '').trim().toLowerCase();
-    return entry === '*' || (key && key === entry) || (isGroup && names.some((name) => nameMatches(name, entry)));
+    return entry === '*' || sameContact(entry) || (isGroup && names.some((name) => nameMatches(name, entry)));
   })) return isGroup ? 'muted_group' : 'muted_chat';
   if (wechat && (!key || key === 'unknown') && (blocked?.length || cfg.wechat?.whitelistOnly === true)) {
     return 'unresolved_chat';
   }
   if (wechat && cfg.wechat?.whitelistOnly === true &&
-      !configuredWhitelist(cfg).some((entry) => entry.toLowerCase() === key)) return 'not_whitelisted';
+      !configuredWhitelist(cfg).some((entry) => sameContact(entry))) return 'not_whitelisted';
   return null;
 }
 
 /** 入口只关心「能不能发」时用这个；和 sendDenial 同源，避免两套返回形状。 */
-function sendAllowed(config = {}, target = {}) {
-  const reason = sendDenial(config, target);
+function sendAllowed(config = {}, target = {}, contacts = null) {
+  const reason = sendDenial(config, target, contacts);
   return { allowed: !reason, reason };
 }
 

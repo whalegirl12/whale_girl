@@ -38,6 +38,7 @@ class LauncherThemePackage {
     this.backgroundBlur = 0,
     this.backgroundOpacity = 1,
     this.runtime = const <String, dynamic>{},
+    this.metadata = const <String, dynamic>{},
   });
 
   static const int schemaVersion = 1;
@@ -64,6 +65,8 @@ class LauncherThemePackage {
   static const double textContrast = 4.5;
   static const double accentContrast = 3.0;
 
+  final Map<String, dynamic> metadata;
+
   final int schema;
   final String id;
   final String name;
@@ -85,8 +88,41 @@ class LauncherThemePackage {
   final double backgroundOpacity;
   final Map<String, dynamic> runtime;
 
+  bool supportsHost({required String platform, required String sdkVersion}) {
+    final compatibility = metadata['compatibility'];
+    if (compatibility is! Map) return true;
+    final platforms = compatibility['platforms'];
+    if (platforms is List && !platforms.contains(platform)) return false;
+    final range = compatibility['sdk'];
+    if (range is! String) return true;
+    List<int>? version(String value) {
+      if (!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(value)) return null;
+      return value.split('.').map(int.parse).toList();
+    }
+
+    final actual = version(sdkVersion);
+    final expected =
+        version(range.startsWith('^') ? range.substring(1) : range);
+    if (actual == null || expected == null) return false;
+    int compare(List<int> a, List<int> b) {
+      for (var i = 0; i < 3; i++) {
+        if (a[i] != b[i]) return a[i].compareTo(b[i]);
+      }
+      return 0;
+    }
+
+    if (!range.startsWith('^')) return compare(actual, expected) == 0;
+    final upper = expected[0] > 0
+        ? [expected[0] + 1, 0, 0]
+        : expected[1] > 0
+            ? [0, expected[1] + 1, 0]
+            : [0, 0, expected[2] + 1];
+    return compare(actual, expected) >= 0 && compare(actual, upper) < 0;
+  }
+
   Map<String, dynamic> toJson() => <String, dynamic>{
-        'schema': schemaVersion,
+        ...metadata,
+        'schema': schema,
         'id': id,
         'name': name,
         if (author.isNotEmpty) 'author': author,
@@ -150,6 +186,11 @@ class LauncherThemePackage {
       decoded,
       <String>{
         'schema',
+        'type',
+        'compatibility',
+        'permissions',
+        'settings',
+        'preview',
         'id',
         'name',
         'author',
@@ -166,6 +207,7 @@ class LauncherThemePackage {
     if (schema != schemaVersion) {
       throw const LauncherThemeException('主题包 schema 必须是 1。');
     }
+    final metadata = _parseMetadata(decoded);
     final id = _string(decoded['id'], 'id').trim();
     if (!RegExp(r'^[a-z][a-z0-9-]{0,47}$').hasMatch(id)) {
       throw const LauncherThemeException(
@@ -341,6 +383,7 @@ class LauncherThemePackage {
 
     final package = LauncherThemePackage(
       schema: schema,
+      metadata: metadata,
       id: id,
       name: name,
       author: author,
@@ -366,6 +409,150 @@ class LauncherThemePackage {
     }
     package.validateContrast();
     return package;
+  }
+
+  static Map<String, dynamic> _parseMetadata(Map<String, dynamic> data) {
+    final result = <String, dynamic>{};
+    for (final key in [
+      'type',
+      'compatibility',
+      'permissions',
+      'settings',
+      'preview'
+    ]) {
+      if (data.containsKey(key)) result[key] = data[key];
+    }
+    if (result.isEmpty) return const {};
+    final type = result['type'];
+    if (type != null && !['light', 'partial', 'full'].contains(type)) {
+      throw const LauncherThemeException('type 必须是 light、partial 或 full。');
+    }
+    final compatibility = result['compatibility'];
+    if (compatibility != null) {
+      if (compatibility is! Map<String, dynamic>) {
+        throw const LauncherThemeException('compatibility 必须是对象。');
+      }
+      _rejectUnknown(compatibility, {'sdk', 'platforms'}, 'compatibility');
+      final sdk = compatibility['sdk'];
+      if (sdk != null &&
+          (sdk is! String || !RegExp(r'^\^?\d+\.\d+\.\d+$').hasMatch(sdk))) {
+        throw const LauncherThemeException('sdk 必须是三段版本或 ^ 兼容范围。');
+      }
+      final platforms = compatibility['platforms'];
+      if (platforms != null &&
+          (platforms is! List ||
+              platforms.isEmpty ||
+              platforms.toSet().length != platforms.length ||
+              platforms
+                  .any((p) => !['windows', 'linux', 'macos'].contains(p)))) {
+        throw const LauncherThemeException('platforms 包含无效或重复的平台。');
+      }
+    }
+    final permissions = result['permissions'];
+    const allowed = {
+      'runtime.read',
+      'runtime.control',
+      'settings.read',
+      'settings.write',
+      'persona.read',
+      'persona.write',
+      'reminders.read',
+      'reminders.write',
+      'stickers.read',
+      'stickers.write',
+      'diagnostics.read',
+      'plugins.read',
+      'voice.read',
+      'voice.write',
+      'moments.read',
+      'moments.write',
+      'persona.content.read',
+      'persona.content.write',
+      'bridge.read',
+      'reminders.settings.read',
+      'reminders.settings.write',
+      'persona.presets.read',
+      'persona.presets.write',
+      'bridge.control',
+      'moments.content.read',
+      'navigation',
+      'storage',
+      'window'
+    };
+    if (permissions != null &&
+        (permissions is! List ||
+            permissions.toSet().length != permissions.length ||
+            permissions.any((p) => !allowed.contains(p)))) {
+      throw const LauncherThemeException('permissions 包含无效或重复的权限。');
+    }
+    final settings = result['settings'];
+    if (settings != null) {
+      if (settings is! List || settings.length > 50) {
+        throw const LauncherThemeException('settings 必须是最多 50 项的列表。');
+      }
+      final keys = <String>{};
+      for (final item in settings) {
+        if (item is! Map<String, dynamic>) {
+          throw const LauncherThemeException('设置必须是对象。');
+        }
+        _rejectUnknown(item, {'key', 'type', 'label', 'default', 'min', 'max'},
+            'settings');
+        final key = item['key'];
+        if (key is! String ||
+            !RegExp(r'^[a-zA-Z][a-zA-Z0-9_]{0,47}$').hasMatch(key) ||
+            !keys.add(key)) {
+          throw const LauncherThemeException('设置 key 无效或重复。');
+        }
+        _label(item['label'], 'settings.label', 80, required: true);
+        final value = item['default'];
+        if (item['type'] == 'boolean') {
+          if (value is! bool ||
+              item.containsKey('min') ||
+              item.containsKey('max')) {
+            throw const LauncherThemeException('布尔设置默认值或范围无效。');
+          }
+        } else if (item['type'] == 'number') {
+          final min = item['min'];
+          final max = item['max'];
+          if (value is! num ||
+              !value.isFinite ||
+              min is! num ||
+              !min.isFinite ||
+              max is! num ||
+              !max.isFinite ||
+              min > max ||
+              value < min ||
+              value > max) {
+            throw const LauncherThemeException('数字设置范围或默认值无效。');
+          }
+        } else {
+          throw const LauncherThemeException('设置类型必须是 boolean 或 number。');
+        }
+      }
+    }
+    final preview = result['preview'];
+    if (preview != null &&
+        (preview is! String ||
+            preview.isEmpty ||
+            preview.startsWith('/') ||
+            preview.contains('\\') ||
+            preview
+                .split('/')
+                .any((part) => part.isEmpty || part == '.' || part == '..') ||
+            !RegExp(r'\.(?:png|jpe?g|webp|gif)$', caseSensitive: false)
+                .hasMatch(preview))) {
+      throw const LauncherThemeException('preview 必须是安全的包内图片相对路径。');
+    }
+    Object? freeze(Object? value) {
+      if (value is Map<String, dynamic>) {
+        return Map<String, dynamic>.unmodifiable(
+            value.map((key, child) => MapEntry(key, freeze(child))));
+      }
+      if (value is List) return List<Object?>.unmodifiable(value.map(freeze));
+      return value;
+    }
+
+    return freeze(result) as Map<String, dynamic>;
   }
 
   static void _validateChrome(Object? raw) {
@@ -895,7 +1082,6 @@ class LauncherChromeTokens {
     this.topBarShowStatus = true,
     this.topBarActions = const <String>[
       'announcement',
-      'theme',
       'settings',
       'restart',
       'power'
@@ -996,21 +1182,8 @@ class LauncherChromeTokens {
       navigationItemIcons: _chromeStringMap(package, 'navigation', 'icons'),
       navigationGroupLabels:
           _chromeStringMap(package, 'navigation', 'groupLabels'),
-      topBarStyle: _chrome(package, 'topBar', 'style', 'solid'),
-      topBarHeight:
-          _chromeNum(package, 'topBar', 'height', LauncherTokens.topBarHeight),
       topBarBrandTitle: _chrome(package, 'topBar', 'brandTitle', '鲸鲸'),
       topBarBrandIcon: _chrome(package, 'topBar', 'brandIcon', 'wave'),
-      topBarShowVersion: _chromeBool(package, 'topBar', 'showVersion', true),
-      topBarShowStatus: _chromeBool(package, 'topBar', 'showStatus', true),
-      topBarActions: _chromeList(package, 'topBar', 'actions') ??
-          const <String>[
-            'announcement',
-            'theme',
-            'settings',
-            'restart',
-            'power'
-          ],
       buttonStyle: _chrome(package, 'button', 'style', 'filled'),
       buttonHeight: _chromeNum(package, 'button', 'height', 31),
       buttonRadius:
@@ -1092,13 +1265,6 @@ class LauncherChromeTokens {
       for (final entry in source.entries)
         if (entry.value is String) entry.key: entry.value as String,
     });
-  }
-
-  static List<String>? _chromeList(
-      LauncherThemePackage p, String group, String key) {
-    final source = _chromeMap(p, group)[key];
-    if (source is! List) return null;
-    return List<String>.unmodifiable(source.cast<String>());
   }
 
   static Map<String, Map<String, double>> _typography(LauncherThemePackage p) {

@@ -12,8 +12,7 @@ name: installer
 # 签名：仓库配了 WINDOWS_SIGNING_PFX_BASE64 / WINDOWS_SIGNING_PFX_PASSWORD 就签，
 #       没配就跳过，并在运行摘要里写明「未签名」。配置步骤见 docs/打包与签名.md。
 #
-# 改了 scripts/build-runtime.ps1 里钉的依赖版本、但 CI 似乎还装着老版本时，
-# 把下面的 RUNTIME_CACHE_VERSION 加一，强制重建运行环境缓存。
+# Node、Python 和 FFmpeg 从仓库 runtime/ 直接取用；仅更新依赖时准备并提交。
 
 on:
   workflow_dispatch:
@@ -44,7 +43,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  RUNTIME_CACHE_VERSION: v3
   FLUTTER_VERSION: '3.50.2'
   PYTHONUTF8: '1'
   PYTHONIOENCODING: utf-8
@@ -90,7 +88,7 @@ jobs:
 
   installer:
     name: 构建安装包
-    needs: version-gate
+    needs: [version-gate]
     # main / tag 仍由 version-gate 输出 true；PR 只在主/次版本升高时构建。
     if: needs.version-gate.outputs.build == 'true'
     runs-on: windows-2022
@@ -100,17 +98,16 @@ jobs:
       - name: 检出
         uses: actions/checkout@v4
 
-      # 版本和仓库别的地方对齐：Node 24、Python 3.12、Flutter 3.50.2
-      - name: Node 24（构建机用，取 node.exe 进包）
-        id: node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24.24.0'
+      - name: 使用仓库内置 Node 和 Python
+        shell: pwsh
+        run: |
+          "$PWD/runtime" >> $env:GITHUB_PATH
+          "$PWD/runtime/python" >> $env:GITHUB_PATH
+          "PYTHONDONTWRITEBYTECODE=1" >> $env:GITHUB_ENV
 
-      - name: Python 3.12（构建机用，只负责抓轮子）
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - name: 核对仓库运行库
+        shell: pwsh
+        run: ./runtime/node.exe scripts/runtime-integrity.js
 
       - name: 环境版本
         shell: pwsh
@@ -153,7 +150,7 @@ jobs:
             'installer/whale.iss',
             'launcher_flutter/windows/CMakeLists.txt',
             'launcher_flutter/scripts/build-windows.ps1',
-            'scripts/build-runtime.ps1',
+            'scripts/runtime-integrity.js',
             'scripts/sign-windows.ps1',
             'server.js',
             'package.json'
@@ -171,6 +168,13 @@ jobs:
         shell: pwsh
         run: node scripts/release-check.js
 
+      # release-resources 需要运行库构建指纹；运行库现在随仓库提交，按清单重建这个仅用于校验的标记。
+      - name: 生成运行库校验标记
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash vendor/MANIFEST.sha256 -Algorithm SHA256).Hash.ToLower()
+          Set-Content -LiteralPath runtime/.built -Value "|vendor=$hash|" -Encoding utf8
+
       # 仅匹配 Windows 构建输入，不因文档、测试、macOS 或打包烟测改动而重编。
       # 缓存签名前的现成启动器；恢复后仍检查版本、文件并重新签名。
       - name: 恢复未签名启动器
@@ -181,42 +185,18 @@ jobs:
           path: launcher_flutter/build/windows/x64/runner/Release
           key: launcher-win2022-x64-${{ env.FLUTTER_VERSION }}-${{ steps.ver.outputs.version }}-${{ hashFiles('launcher_flutter/lib/**', 'launcher_flutter/assets/**', 'launcher_flutter/windows/**', 'launcher_flutter/pubspec.*', 'launcher_flutter/scripts/build-windows.ps1', 'launcher_flutter/scripts/setup-windows-ci.ps1') }}
 
-      - name: 缓存运行环境（python + node.exe + 指纹）
-        uses: actions/cache@v4
-        with:
-          # wheelhouse 不进缓存：命中时用不到它（脚本看 .built 直接跳过），
-          # 未命中时一条 pip download 就能重新抓齐，没必要每次恢复 117MB。
-          path: |
-            runtime/python
-            runtime/node.exe
-            runtime/manifest.json
-            runtime/.built
-            runtime/runtime-id.txt
-          key: whale-runtime-${{ env.RUNTIME_CACHE_VERSION }}-${{ steps.node.outputs.node-version }}-${{ hashFiles('scripts/build-runtime.ps1', 'vendor/MANIFEST.sha256', 'bridge/compat/cv2/**') }}
-
-      - name: 构建 Flutter 启动器与运行环境
+      - name: 构建 Flutter 启动器
         shell: pwsh
         env:
           LAUNCHER_HIT: ${{ steps.launcher.outputs.cache-hit }}
           CL: /MP4
           CMAKE_BUILD_PARALLEL_LEVEL: '4'
         run: |
-          $flutter = if ($env:LAUNCHER_HIT -ne 'true') {
-            & launcher_flutter/scripts/setup-windows-ci.ps1 -Version $env:FLUTTER_VERSION
-          }
-          $runtime = Start-Job -WorkingDirectory $PWD.Path -ScriptBlock {
-            pwsh -NoProfile -File scripts/build-runtime.ps1 -Mirror https://pypi.org/simple
-            if ($LASTEXITCODE -ne 0) { throw "运行环境构建失败：$LASTEXITCODE" }
-          }
-          try {
-            if ($flutter) {
-              pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $env:version -Flutter $flutter -SkipClean -VerboseBuild
-              if ($LASTEXITCODE -ne 0) { throw "启动器构建失败：$LASTEXITCODE" }
-            }
-            Receive-Job $runtime -Wait -ErrorAction Stop
-            if ($runtime.State -ne 'Completed') { throw '运行环境构建未完成' }
-          } finally {
-            Remove-Job $runtime -Force
+          if ($env:LAUNCHER_HIT -ne 'true') {
+            $flutter = & launcher_flutter/scripts/setup-windows-ci.ps1 -Version $env:FLUTTER_VERSION
+            if ($LASTEXITCODE -ne 0) { throw 'Flutter SDK 准备失败' }
+            pwsh -NoProfile -File launcher_flutter/scripts/build-windows.ps1 -Version $env:version -Flutter $flutter -SkipClean -VerboseBuild
+            if ($LASTEXITCODE -ne 0) { throw "启动器构建失败：$LASTEXITCODE" }
           }
 
       - name: 下载 VB-CABLE 官方驱动（校验签名，不安装）
@@ -346,9 +326,14 @@ jobs:
           # Inno 7 的命令行定义是 --define=（6 时代的 /D 已经不在选项表里）
           node scripts/release-resources.js verify-tree installer . .
           if ($LASTEXITCODE -ne 0) { throw '安装器输入程序资源不完整' }
-          $isccArgs = @("--define=AppVersion=$env:version")
+          $docsStage = Join-Path $env:RUNNER_TEMP ('whale-docs-' + [guid]::NewGuid().ToString('N'))
+          node scripts/package-payload.js stage windows $docsStage .
+          if ($LASTEXITCODE -ne 0) { throw '安装包文档白名单暂存失败' }
+          $isccArgs = @("--define=AppVersion=$env:version", "--define=DocsDir=$docsStage/docs")
           & $env:ISCC "installer\whale.iss" @isccArgs
           if ($LASTEXITCODE -ne 0) { Write-Output '::error title=安装包编译失败::ISCC 退出码非 0，看上面的编译日志'; exit 1 }
+          $setup = Get-Item "artifacts/setup/whale-girl-$env:version-setup.exe" -ErrorAction Stop
+          if ($setup.Length -gt 90MB) { throw "签名前完整包超过 90 MiB，实际 $($setup.Length) 字节" }
           & $env:ISCC "installer\whale.iss" @isccArgs '--define=Slim=1'
           if ($LASTEXITCODE -ne 0) { throw '精简包编译失败' }
           Get-ChildItem artifacts/setup | Select-Object Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } } | Format-Table -AutoSize
@@ -522,12 +507,18 @@ jobs:
             'docs\插件下载指南.md',
             'docs\插件安全检测.md',
             'docs\NOTICE.md',
+            'docs\PRIVACY.md',
+            'docs\LICENSE',
+            'docs\表情包制作与分享.md',
+            'docs\人设打包与分享.md',
+            'docs\只读Agent插件工具.md',
             'src\core\master.js',
             'bridge\engine.py',
             'runtime\node.exe',
             'runtime\python\python.exe',
             'runtime\python\python312.zip',
             'runtime\manifest.json',
+            'runtime\ffmpeg\bin\ffmpeg.exe',
             'VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe',
             'VB-CABLE虚拟声卡\readme.txt',
             '手机远程控制\1 - 下载或安装 Tailscale.cmd',
@@ -536,6 +527,8 @@ jobs:
             '手机远程控制\windows-setup.ps1',
             '手机远程控制\server.js',
             '手机远程控制\launcher-control.js',
+            '手机远程控制\desktop-proxy.js',
+            '手机远程控制\linux-adapter.js',
             '手机远程控制\README.md',
             '手机远程控制\public\index.html',
             '手机远程控制\public\app.js',
@@ -562,6 +555,10 @@ jobs:
 
           node scripts/release-resources.js verify-tree installer $dir . --payload
           if ($LASTEXITCODE -ne 0) { throw '安装后程序资源不完整' }
+          node scripts/package-payload.js verify-docs windows $dir
+          if ($LASTEXITCODE -ne 0) { throw '安装包混入额外文档或缺少必要文档' }
+          $legacyBridgeDocs = @(Get-ChildItem (Join-Path $dir 'bridge') -Filter '*.md' -Recurse -File -ErrorAction SilentlyContinue)
+          if ($legacyBridgeDocs.Count) { throw "安装包混入桥接开发文档：$($legacyBridgeDocs.Name -join '、')" }
 
           # 虚拟声卡整包在安装目录根部（用户反馈埋在 runtime 深处根本找不到）；
           . ./scripts/vb-cable-package.ps1
@@ -574,6 +571,15 @@ jobs:
 
           if (Test-Path (Join-Path $dir 'runtime\dotnet')) {
             throw '安装包不应再携带 runtime\dotnet'
+          }
+          $legacyImageio = @(Get-ChildItem (Join-Path $dir 'runtime\python\Lib\site-packages') -Force |
+            Where-Object { $_.Name -eq 'imageio_ffmpeg' -or $_.Name -like 'imageio_ffmpeg-*.dist-info' })
+          if ($legacyImageio.Count -gt 0) {
+            throw ('安装包仍携带旧 imageio_ffmpeg：' + (($legacyImageio.Name) -join '、'))
+          }
+          $legacyFfmpeg = @(Get-ChildItem (Join-Path $dir 'runtime\python') -Recurse -File -Filter 'ffmpeg-win-x86_64-*.exe' -ErrorAction SilentlyContinue)
+          if ($legacyFfmpeg.Count -gt 0) {
+            throw '安装包仍携带 imageio-ffmpeg 的版本化 FFmpeg 二进制'
           }
           # wheelhouse 是构建缓存，文件必须一个都不进包。
           # 只查目录会误报：Inno 会按源树建出空目录（0 字节），那是无害的。
@@ -592,15 +598,18 @@ jobs:
           # 拼成一条命令行，`-c` 后面带空格的代码会被拆开，python 收到的是 `-c import`，
           # 于是报 SyntaxError。写成临时 .py 文件最省事。
           $py = Join-Path $dir 'runtime\python\python.exe'
+          $env:WHALE_FFMPEG_EXE = Join-Path $dir 'runtime\ffmpeg\bin\ffmpeg.exe'
           $checkFile = Join-Path $env:RUNNER_TEMP 'whale-import-check.py'
           Set-Content -LiteralPath $checkFile -Encoding utf8 -Value @(
             'import wechatauto, psutil, win32com, win32crypt, uiautomation',
             'import winrt.windows.devices.enumeration, winrt.windows.media.devices, winrt.windows.foundation, winrt.windows.foundation.collections, winrt.windows.media.playback',
             'import winrt.windows.media.ocr, winrt.windows.graphics.imaging, winrt.windows.storage, winrt.windows.storage.streams',
-            'import cv2, numpy as np, imageio_ffmpeg, subprocess',
+            'import cv2, numpy as np, os, subprocess',
             'gray = cv2.cvtColor(np.zeros((12,12,3), np.uint8), cv2.COLOR_RGB2GRAY)',
             'assert cv2.matchTemplate(gray, cv2.resize(gray,(5,5)), cv2.TM_CCOEFF_NORMED).shape == (8,8)',
-            'subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-version"], check=True, stdout=subprocess.DEVNULL)',
+            'ff = os.environ["WHALE_FFMPEG_EXE"]',
+            'ver = subprocess.run([ff, "-version"], check=True, capture_output=True, text=True).stdout',
+            'assert ver.startswith("ffmpeg version 9.1"), ver',
             "print('imports ok')"
           )
           $pyOut = Join-Path $env:RUNNER_TEMP 'whale-smoke-import.log'
@@ -620,6 +629,11 @@ jobs:
             Write-Output '::error title=包内 Python 依赖不可用::import 失败，安装包里的 runtime\python 是坏的'
             exit 1
           }
+          & $py -B scripts\ffmpeg\verify_runtime.py `
+              --exe $env:WHALE_FFMPEG_EXE `
+              --fixtures-dir tests\fixtures\ffmpeg `
+              --media-path (Join-Path $dir 'runtime\python\Lib\site-packages\wechatauto\media.py')
+          if ($LASTEXITCODE -ne 0) { throw '包内 FFmpeg 9.1 或 wxgf 转码链路验证失败' }
 
           Write-Output '全新安装烟测通过；保留安装供覆盖升级测试'
 
@@ -656,6 +670,23 @@ jobs:
           foreach ($d in @("$dir\data", "$dir\data\plugins", "$dir\data\flutter_assets", "$dir\personas", "$dir\resources", "$dir\runtime\vb-cable")) {
             New-Item -ItemType Directory -Force -Path $d | Out-Null
           }
+          foreach ($d in @(
+              "$dir\runtime\python\Lib\site-packages\winsdk",
+              "$dir\runtime\python\Lib\site-packages\winsdk-1.0.0b10.dist-info",
+              "$dir\runtime\python\Lib\site-packages\opencv_python-5.0.0.93.dist-info",
+              "$dir\runtime\python\Lib\site-packages\imageio_ffmpeg\binaries",
+              "$dir\runtime\python\Lib\site-packages\imageio_ffmpeg-0.8.1.dist-info",
+              "$dir\runtime\python\Lib\site-packages\imageio_ffmpeg-0.7.0.dist-info")) {
+            New-Item -ItemType Directory -Force -Path $d | Out-Null
+          }
+          Set-Content -LiteralPath "$dir\runtime\python\Lib\site-packages\winsdk\__init__.py" -Value '# old SDK' -Encoding ascii
+          Set-Content -LiteralPath "$dir\runtime\python\Lib\site-packages\winsdk-1.0.0b10.dist-info\METADATA" -Value 'Version: 1.0.0b10' -Encoding ascii
+          Set-Content -LiteralPath "$dir\runtime\python\Lib\site-packages\opencv_python-5.0.0.93.dist-info\METADATA" -Value 'Version: 5.0.0.93' -Encoding ascii
+          Set-Content -LiteralPath "$dir\runtime\python\Lib\site-packages\cv2\cv2.pyd" -Value 'old binary' -Encoding ascii
+          Set-Content -LiteralPath "$dir\runtime\python\Lib\site-packages\imageio_ffmpeg\__init__.py" -Value '# old imageio' -Encoding utf8
+          Set-Content -LiteralPath "$dir\runtime\python\Lib\site-packages\imageio_ffmpeg\binaries\ffmpeg-win-x86_64-v9.0.2.exe" -Value 'old ffmpeg' -Encoding ascii
+          Set-Content -LiteralPath "$dir\runtime\python\Lib\site-packages\imageio_ffmpeg-0.8.1.dist-info\METADATA" -Value 'Version: 0.8.1' -Encoding utf8
+          Set-Content -LiteralPath "$dir\runtime\python\Lib\site-packages\imageio_ffmpeg-0.7.0.dist-info\METADATA" -Value 'Version: 0.7.0' -Encoding utf8
           Set-Content -LiteralPath "$dir\personas\old.json" -Value '{"old":true}' -Encoding utf8
           Set-Content -LiteralPath "$dir\resources\old.txt" -Value 'old resources' -Encoding utf8
           Set-Content -LiteralPath "$dir\runtime\vb-cable\VBCABLE_Setup_x64.exe" -Value 'old exe' -Encoding utf8
@@ -687,6 +718,20 @@ jobs:
           }
           foreach ($f in @("$dir\src\http\static.js", "$dir\src\adapters\bilibili.js", "$dir\手机远程控制\3 - 显示配对 Key.cmd")) {
             if (Test-Path $f) { $problems += "旧文件还在：$f" }
+          }
+          $legacyImageio = @(Get-ChildItem "$dir\runtime\python\Lib\site-packages" -Force |
+            Where-Object { $_.Name -eq 'imageio_ffmpeg' -or $_.Name -like 'imageio_ffmpeg-*.dist-info' })
+          if ($legacyImageio.Count -gt 0) {
+            $problems += '旧 imageio_ffmpeg 包或元数据仍在：' + (($legacyImageio.Name) -join '、')
+          }
+          if (-not (Test-Path "$dir\runtime\ffmpeg\bin\ffmpeg.exe")) {
+            $problems += '覆盖升级后缺少 runtime\ffmpeg\bin\ffmpeg.exe'
+          }
+          $site = Join-Path $dir 'runtime\python\Lib\site-packages'
+          if ((Test-Path "$site\cv2\cv2.pyd") -or (Test-Path "$site\winsdk") -or
+              (Test-Path "$site\winsdk-*.dist-info") -or (Test-Path "$site\opencv_python-*.dist-info") -or
+              -not (Test-Path "$site\cv2\__init__.py")) {
+            $problems += '覆盖升级后存在旧版 WinSDK 或 OpenCV 文件，或缺少 cv2 兼容层'
           }
           if (-not (Test-Path "$dir\VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe")) {
             $problems += '新位置没有声卡安装程序：VB-CABLE虚拟声卡\VBCABLE_Setup_x64.exe'
@@ -737,6 +782,7 @@ jobs:
         run: |
           $setup = Get-Item "artifacts/setup/whale-girl-$env:version-setup.exe"
           if (-not $setup) { Write-Output '::error title=产物缺失::没有安装包可上传'; exit 1 }
+          if ($setup.Length -gt 90MB) { throw "Windows 完整包超过 90 MiB，实际 $($setup.Length) 字节" }
           $mb = [math]::Round($setup.Length / 1MB, 1)
           $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash
           $slim = Get-Item "artifacts/setup/whale-girl-$env:version-slim.exe"

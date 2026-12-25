@@ -22,13 +22,13 @@ const cfgWith = (level, chance) => ({ persona: { emojiLevel: level }, chat: { em
 
 test('四档「颜文字用量」对应四个真实概率', () => {
   assert.equal(persona.emojiChanceFor(cfgWith('关', 0)), 0);
-  assert.equal(persona.emojiChanceFor(cfgWith('少', 0)), 0.12);
-  assert.equal(persona.emojiChanceFor(cfgWith('正常', 0)), 0.3);
-  assert.equal(persona.emojiChanceFor(cfgWith('多', 0)), 0.65);
+  assert.equal(persona.emojiChanceFor({ persona: { emojiLevel: '少' }, chat: {} }), 0.12);
+  assert.equal(persona.emojiChanceFor({ persona: { emojiLevel: '正常' }, chat: {} }), 0.3);
+  assert.equal(persona.emojiChanceFor({ persona: { emojiLevel: '多' }, chat: {} }), 0.65);
 });
 
-test('没调过档位时按「正常」算，不是永远不说话', () => {
-  assert.equal(persona.emojiChanceFor({ persona: {}, chat: { emojiChance: 0 } }), 0.3);
+test('启动器显式设为 0 时真正关闭，缺少设置才按「正常」算', () => {
+  assert.equal(persona.emojiChanceFor({ persona: {}, chat: { emojiChance: 0 } }), 0);
   assert.equal(persona.emojiChanceFor({}), 0.3);
 });
 
@@ -88,4 +88,24 @@ test('「多」时能产出颜文字', async t => {
 
 test('「正常」时模型已带 emoji 不重复添加', async t => {
   assert.deepEqual(await makeBot(t, '正常')('好耶🐋'), ['好耶', '🐋']);
+});
+
+test('关闭时丢弃模型自带的 emoji 和颜文字', async t => {
+  // makeBot 模拟“启动器已写入 0”，而人设档位仍是正常。
+  const config = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+  config.persona.emojiLevel = '正常';
+  config.chat.emojiChance = 0;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whale-emoji-off-'));
+  const store = new Store({ file: path.join(dir, 'store.json'), limits: config.memory });
+  const bot = new Bot({
+    config, store, logger: null, mockChunkDelayMs: 0,
+    llm: { isMock: false, model: 'fixture', async complete() { return '好耶🐋 (๑•̀ㅂ•́)و✧'; } },
+  });
+  try {
+    const result = await bot.handle({ platform: 'web', chatId: 'emoji-off', chatType: 'private', senderId: 'fixture', senderName: '合成用户', text: '你还好吗' });
+    assert.deepEqual(result.bubbles, ['好耶']);
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 6, retryDelay: 60 });
+  }
 });

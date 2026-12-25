@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "html-partial-theme",
+  "name": "设置卡片主题",
+  "author": "Whale Girl",
+  "version": "1.0.1",
+  "type": "partial",
+  "compatibility": {"sdk": "^1.0.0", "platforms": ["windows", "linux", "macos"]},
+  "permissions": ["runtime.read", "navigation"],
+  "colors": {"accent": "#B45309", "background": "#FFFDF7", "surface": "#FFFFFF", "text": "#292116", "muted": "#796B55", "border": "#E8D8B8", "field": "#FFFEFA"},
+  "ui": {
+    "surfaces": [
+      {"pages": ["status"], "engine": "html", "entry": "ui/status.html", "script": "ui/app.js", "mode": "replace"},
+      {"pages": ["settings"], "engine": "html", "entry": "ui/settings.html", "script": "ui/app.js", "mode": "replace"}
+    ]
+  }
+}

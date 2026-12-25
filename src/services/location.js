@@ -35,14 +35,6 @@ const REVERSE_TIMEOUT_MS = 8000;
 
 const WIN = process.platform === 'win32';
 
-let cache = null;          // { text, source, accuracyM, at }
-let lastProbeAt = 0;
-let inflight = null;
-let timer = null;
-// 只有 app.js 启动时（startAutoProbe）才允许自动探测；
-// 单元测试只直接调用纯函数 / 塞缓存，绝不能因为读一次环境块就去 spawn PowerShell。
-let autoEnabled = false;
-
 /* ------------------------------------------------------------------ */
 /* 纯函数：地名拼装（单测直接打这几个）                                */
 /* ------------------------------------------------------------------ */
@@ -274,99 +266,123 @@ async function detect({ logger = null, ipFallback = true } = {}) {
   return null;
 }
 
-/** 跑一次探测并写缓存（并发去重；失败保留上一次的结果） */
-function refresh({ logger = null, force = false } = {}) {
-  if (inflight) return inflight;
-  const now = Date.now();
-  if (!force && now - lastProbeAt < MIN_PROBE_GAP_MS) return Promise.resolve(cache);
-  lastProbeAt = now;
-  inflight = detect({ logger })
-    .then((hit) => {
-      if (hit) cache = hit;
-      return cache;
-    })
-    .catch(() => cache)
-    .finally(() => { inflight = null; });
-  return inflight;
-}
+function createLocationService({ detect: detectLocation = detect } = {}) {
+  let cache = null;
+  let lastProbeAt = 0;
+  let inflight = null;
+  let inflightGeneration = 0;
+  let timer = null;
+  let autoEnabled = false;
+  let generation = 0;
+  let stopPromise = null;
+  const tasks = new Set();
 
-/**
- * 启动时开一次后台探测，之后定期刷新。
- * 关掉 features.envContext 或 `env.autoDetect=false` 就完全不动（不起子进程、不联网）。
- */
-function startAutoProbe(config, { logger = null, intervalMs = CACHE_MS } = {}) {
-  let features;
-  try {
-    features = require('../infra/features');
-  } catch {
-    return () => {};
+  /** 跑一次探测并写缓存（并发去重；失败保留上一次的结果） */
+  function refresh({ logger = null, force = false } = {}) {
+    if (inflight && inflightGeneration === generation) return inflight;
+    const now = Date.now();
+    if (!force && now - lastProbeAt < MIN_PROBE_GAP_MS) return Promise.resolve(cache);
+    stopPromise = null;
+    lastProbeAt = now;
+    const epoch = generation;
+    inflightGeneration = epoch;
+    const task = Promise.resolve().then(() => detectLocation({ logger }))
+      .then((hit) => {
+        if (epoch === generation && hit) cache = hit;
+        return cache;
+      })
+      .catch(() => cache)
+      .finally(() => { tasks.delete(task); if (inflight === task) inflight = null; });
+    tasks.add(task);
+    inflight = task;
+    return task;
   }
-  const enabled = () => features.isOn(config, 'envContext') && (!config.env || config.env.autoDetect !== false);
-  if (!enabled()) return () => {};
-  autoEnabled = true;
 
-  const tick = () => {
-    if (!enabled()) return;
-    // 手工填了地点就不用探了；清掉之后下一次 tick / 需要时再探
-    const manual = String((config.env && config.env.location) || '').trim();
-    if (manual) return;
-    refresh({ logger });
-  };
-  tick();
-  try {
-    timer = setInterval(tick, Math.max(60000, Number(intervalMs) || CACHE_MS));
-    if (timer.unref) timer.unref();
-  } catch { /* 定时器起不来也不影响首次探测 */ }
-  return stop;
-}
+  /**
+   * 启动时开一次后台探测，之后定期刷新。
+   * 关掉 features.envContext 或 `env.autoDetect=false` 就完全不动（不起子进程、不联网）。
+   */
+  function startAutoProbe(config, { logger = null, intervalMs = CACHE_MS } = {}) {
+    if (autoEnabled) return stop;
+    let features;
+    try {
+      features = require('../infra/features');
+    } catch {
+      return () => {};
+    }
+    const enabled = () => features.isOn(config, 'envContext') && (!config.env || config.env.autoDetect !== false);
+    if (!enabled()) return stop;
+    stopPromise = null;
+    autoEnabled = true;
 
-function stop() {
-  autoEnabled = false;
-  if (timer) {
-    clearInterval(timer);
-    timer = null;
+    const tick = () => {
+      if (!enabled()) return;
+      // 手工填了地点就不用探了；清掉之后下一次 tick / 需要时再探
+      const manual = String((config.env && config.env.location) || '').trim();
+      if (manual) return;
+      refresh({ logger });
+    };
+    tick();
+    try {
+      timer = setInterval(tick, Math.max(60000, Number(intervalMs) || CACHE_MS));
+      if (timer.unref) timer.unref();
+    } catch { /* 定时器起不来也不影响首次探测 */ }
+    return stop;
   }
+
+  function stop() {
+    if (stopPromise) return stopPromise;
+    autoEnabled = false;
+    generation += 1;
+    lastProbeAt = 0;
+    if (timer) { clearInterval(timer); timer = null; }
+    stopPromise = Promise.allSettled([...tasks]).then(() => undefined);
+    return stopPromise;
+  }
+
+  /** 同步读缓存（systemBlock 用；没有就是 null） */
+  function cached() {
+    if (!cache) return null;
+    if (Date.now() - cache.at > CACHE_MS * 4) return cache; // 过期也别当场清空，等下一次刷新
+    return cache;
+  }
+
+  /** 需要时补一次探测（不阻塞调用方）：清掉手工地点后能较快恢复 */
+  function ensureProbe(options = {}) {
+    if (!autoEnabled) return; // 没走 startAutoProbe（测试 / 单测）就不许起子进程
+    if (cache && Date.now() - cache.at < CACHE_MS) return;
+    refresh(options);
+  }
+
+  // 测试用：不联网、不起子进程，直接塞一个结果进去
+  function _setCacheForTest(value) {
+    cache = value ? { at: Date.now(), accuracyM: 0, ...value } : null;
+  }
+
+  function _clearForTest() {
+    cache = null;
+    lastProbeAt = 0;
+    return stop();
+  }
+  return { refresh, start: startAutoProbe, startAutoProbe, stop, cached, ensureProbe, noteFor, _setCacheForTest, _clearForTest };
 }
 
-/** 同步读缓存（systemBlock 用；没有就是 null） */
-function cached() {
-  if (!cache) return null;
-  if (Date.now() - cache.at > CACHE_MS * 4) return cache; // 过期也别当场清空，等下一次刷新
-  return cache;
-}
-
-/** 需要时补一次探测（不阻塞调用方）：清掉手工地点后能较快恢复 */
-function ensureProbe(options = {}) {
-  if (!autoEnabled) return; // 没走 startAutoProbe（测试 / 单测）就不许起子进程
-  if (cache && Date.now() - cache.at < CACHE_MS) return;
-  refresh(options);
-}
-
-// 测试用：不联网、不起子进程，直接塞一个结果进去
-function _setCacheForTest(value) {
-  cache = value ? { at: Date.now(), accuracyM: 0, ...value } : null;
-}
-
-function _clearForTest() {
-  cache = null;
-  lastProbeAt = 0;
-  inflight = null;
-  stop();
-}
+const defaultService = createLocationService();
 
 module.exports = {
   detect,
-  refresh,
-  startAutoProbe,
-  stop,
-  cached,
-  ensureProbe,
+  createLocationService,
+  refresh: defaultService.refresh,
+  startAutoProbe: defaultService.startAutoProbe,
+  stop: defaultService.stop,
+  cached: defaultService.cached,
+  ensureProbe: defaultService.ensureProbe,
   systemPosition,
   reverseGeocode,
   composeLocation,
   noteFor,
   formatAccuracy,
   FINE_ACCURACY_M,
-  _setCacheForTest,
-  _clearForTest,
+  _setCacheForTest: defaultService._setCacheForTest,
+  _clearForTest: defaultService._clearForTest,
 };

@@ -3,10 +3,11 @@
   一键构建 runtime\：node.exe + CPython 3.12 embeddable + 桥接依赖 + manifest.json
 
 .DESCRIPTION
-  4.0 打包流水线的第一步。在构建机联网跑一次，产物随安装包发布，用户端零网络：
+  仅在更新仓库运行库时联网准备一次，产物提交到 runtime/，安装包直接复用：
 
     runtime\node.exe        Node 内核
     runtime\python\         CPython 3.12 embeddable（已装好桥接依赖）
+    runtime\ffmpeg\bin\     经校验的 FFmpeg 9.1（由 -FFmpegExe 传入）
     runtime\wheelhouse\     离线轮子（构建用，打进安装包前要排除）
     runtime\manifest.json   版本与文件指纹
 
@@ -19,8 +20,8 @@
      再让 runtime 的 pip 用 --no-index 离线装」。
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File scripts\build-runtime.ps1
-  powershell -ExecutionPolicy Bypass -File scripts\build-runtime.ps1 -Force
+  powershell -ExecutionPolicy Bypass -File scripts\build-runtime.ps1 -FFmpegExe artifacts\ffmpeg\ffmpeg.exe
+  powershell -ExecutionPolicy Bypass -File scripts\build-runtime.ps1 -FFmpegExe artifacts\ffmpeg\ffmpeg.exe -Force
 #>
 param(
   [string]$PythonVersion = '3.12.10',
@@ -32,7 +33,7 @@ param(
     'psutil==7.2.2', 'pywin32==312', 'requests==2.34.2',
     'uiautomation==2.0.29', 'comtypes==1.4.17',
     'colorama==0.4.6', 'Pillow==13.0.0', 'pyperclip==1.11.0',
-    'cryptography==50.0.2', 'imageio-ffmpeg==0.8.1', 'numpy==2.5.5',
+    'cryptography==50.0.2', 'numpy==2.5.5',
     'winrt-runtime==3.2.1', 'winrt-Windows.Media.Ocr==3.2.1',
     'winrt-Windows.Graphics.Imaging==3.2.1', 'winrt-Windows.Storage==3.2.1',
     'winrt-Windows.Storage.Streams==3.2.1',
@@ -43,6 +44,7 @@ param(
     'winrt-Windows.Media.Playback==3.2.1',
     'typing-extensions==4.15.0',
     'zstandard==0.25.0', 'pyautogui==0.9.54', 'silk-python==0.2.9'),
+  [string]$FFmpegExe = '',
   [string]$Mirror = 'https://pypi.tuna.tsinghua.edu.cn/simple',
   [switch]$Force,
   [switch]$SkipNode
@@ -57,6 +59,9 @@ $pythonDir = Join-Path $runtime 'python'
 $wheelhouse = Join-Path $runtime 'wheelhouse'
 $sitePackages = Join-Path $pythonDir 'Lib\site-packages'
 $pythonExe = Join-Path $pythonDir 'python.exe'
+$ffmpegDir = Join-Path $runtime 'ffmpeg\bin'
+$ffmpegDest = Join-Path $ffmpegDir 'ffmpeg.exe'
+$ffmpegLockPath = Join-Path $root 'scripts\ffmpeg\source.lock.json'
 $pyTag = ($PythonVersion -split '\.')[0..1] -join ''          # 3.12 -> 312
 # pip download 必须按「目标解释器」挑轮子：构建机的系统 Python 可能不是 3.12，
 # 直接下会拿到 cp313 的 pywin32 / charset_normalizer，装进 3.12 时报「没有匹配的版本」。
@@ -78,6 +83,25 @@ $mirrorHost = ([uri]$Mirror).Host
 function Step($msg) { Write-Host "`n=== $msg ===" -ForegroundColor Cyan }
 function Info($msg) { Write-Host "  $msg" }
 function Fail($msg) { Write-Host "  [x] $msg" -ForegroundColor Red; exit 1 }
+
+function Get-Sha256([string]$path) {
+  if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Fail "文件不存在：$path" }
+  return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower()
+}
+
+function Assert-FFmpegBinary([string]$path, [string]$version) {
+  if (-not $path -or -not (Test-Path -LiteralPath $path -PathType Leaf)) {
+    Fail '构建 runtime 必须传入有效的 -FFmpegExe（Linux CI 构建的 FFmpeg 9.1 Windows x64 产物）'
+  }
+  if ((Get-Item -LiteralPath $path).Length -gt 20MB) { Fail 'FFmpeg 超过 20 MiB，拒绝替换运行时' }
+  $versionOut = & $path -version 2>&1
+  if ($LASTEXITCODE -ne 0) { Fail "FFmpeg 无法运行：$path" }
+  $first = [string]($versionOut | Select-Object -First 1)
+  if ($first -notmatch ("^ffmpeg version " + [regex]::Escape($version) + "(?:\s|$)")) {
+    Fail "FFmpeg 版本不符，需要 $version，实际：$first"
+  }
+  return (Get-Sha256 $path)
+}
 
 function Get-File($url, $out) {
   if ((Test-Path $out) -and ((Get-Item $out).Length -gt 0)) { Info "已存在，跳过下载：$(Split-Path -Leaf $out)"; return }
@@ -115,15 +139,41 @@ function Get-Closure($packages) {
   Info "wheelhouse 现有 $n 个包"
 }
 
+# 旧缓存可能仍带有独立的版本化 EXE，命中缓存和新装依赖后都需要清理。
+function Remove-LegacyImageio {
+  if (Test-Path -LiteralPath $sitePackages) {
+    Get-ChildItem -LiteralPath $sitePackages -Force -ErrorAction Stop |
+      Where-Object { $_.Name -eq 'imageio_ffmpeg' -or $_.Name -like 'imageio_ffmpeg-*.dist-info' } |
+      ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction Stop }
+  }
+  if (Test-Path -LiteralPath $wheelhouse) {
+    Get-ChildItem -LiteralPath $wheelhouse -File -Filter 'imageio_ffmpeg-*.whl' -ErrorAction Stop |
+      ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop }
+  }
+}
+
 # ---------------------------------------------------------------- 缓存快速通道
 # CI 每轮都会跑这个脚本，但依赖没变时没理由重装 380MB 的包。
 # runtime 目录整体命中缓存时，看指纹直接退出，把这一步从几十秒压到 1~2 秒。
 # vendor/wechatauto 也要进指纹：换了 vendored 源码必须重新构建，不能命中旧 runtime
 $vendorManifest = Join-Path $root 'vendor\MANIFEST.sha256'
 if (-not (Test-Path $vendorManifest)) { Fail '缺少 vendor\MANIFEST.sha256；vendor/wechatauto 没有入库？' }
+if (-not (Test-Path $ffmpegLockPath)) { Fail '缺少 scripts\ffmpeg\source.lock.json；FFmpeg 源码未锁定？' }
+$ffmpegLock = Get-Content -LiteralPath $ffmpegLockPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if ([string]$ffmpegLock.version -ne '9.1') {
+  Fail ("FFmpeg 源码锁版本是 {0}，构建脚本按 9.1 校验" -f $ffmpegLock.version)
+}
+if (-not $FFmpegExe) { $FFmpegExe = Join-Path $root 'runtime\ffmpeg\bin\ffmpeg.exe' }
+$ffmpegArtifact = (Resolve-Path -LiteralPath $FFmpegExe -ErrorAction SilentlyContinue).Path
+if (-not $ffmpegArtifact) { Fail "-FFmpegExe 指向的文件不存在：$FFmpegExe" }
+$ffmpegArtifactHash = Assert-FFmpegBinary $ffmpegArtifact ([string]$ffmpegLock.version)
+# 在复制或命中缓存之前校验真实转码，避免坏产物覆盖可用的运行环境。
+& python -B (Join-Path $root 'scripts\ffmpeg\verify_runtime.py') --exe $ffmpegArtifact
+if ($LASTEXITCODE -ne 0) { Fail 'FFmpeg 组件、依赖或 wxgf 转码验证未通过（构建机需要 Pillow）' }
+$vendorHash = (Get-FileHash $vendorManifest -Algorithm SHA256).Hash.ToLower()
+$nodeVersion = 'v24.24.0'
 $cv2Compat = Join-Path $root 'bridge\compat\cv2'
 if (-not (Test-Path (Join-Path $cv2Compat '__init__.py'))) { Fail '缺少 bridge\compat\cv2\__init__.py' }
-$vendorHash = (Get-FileHash $vendorManifest -Algorithm SHA256).Hash.ToLower()
 $cv2Entries = @(Get-ChildItem -LiteralPath $cv2Compat -Recurse -File |
   Where-Object { $_.FullName -notmatch '[\\/]__pycache__[\\/]' -and $_.Extension -ne '.pyc' } |
   Sort-Object FullName | ForEach-Object {
@@ -135,26 +185,41 @@ $cv2Hash = [BitConverter]::ToString($cv2Sha.ComputeHash(
   [Text.Encoding]::UTF8.GetBytes(($cv2Entries -join "`n"))
 )).Replace('-', '').ToLowerInvariant()
 $cv2Sha.Dispose()
-$nodeVersion = 'v24.24.0'
-$stamp = (@($Packages) -join '|') + "|python=$PythonVersion|vendor=$vendorHash|cv2=$cv2Hash|node=$nodeVersion|schema=5"
+$pruneHash = Get-Sha256 (Join-Path $root 'scripts\prune-runtime.js')
+$stamp = (@($Packages) -join '|') + "|python=$PythonVersion|vendor=$vendorHash|cv2=$cv2Hash|node=$nodeVersion|ffmpeg=$($ffmpegLock.version):$ffmpegArtifactHash|prune=$pruneHash|schema=7"
+$checkCode = "import cv2, numpy as np, wechatauto, psutil, win32com, comtypes, uiautomation, pysilk; import winrt.windows.media.ocr, winrt.windows.graphics.imaging, winrt.windows.storage.streams, winrt.windows.devices.enumeration, winrt.windows.media.devices, winrt.windows.foundation, winrt.windows.foundation.collections, winrt.windows.media.playback; gray = cv2.cvtColor(np.zeros((12, 12, 3), np.uint8), cv2.COLOR_RGB2GRAY); assert cv2.matchTemplate(gray, cv2.resize(gray, (5, 5)), cv2.TM_CCOEFF_NORMED).shape == (8, 8); print('imports ok, wechatauto ' + str(getattr(wechatauto, '__version__', '')))"
 $marker = Join-Path $runtime '.built'
+$cachedFfmpegOk = (Test-Path -LiteralPath $ffmpegDest -PathType Leaf) -and
+  ((Get-FileHash -LiteralPath $ffmpegDest -Algorithm SHA256).Hash.ToLower() -eq $ffmpegArtifactHash)
 if (-not $Force -and (Test-Path (Join-Path $runtime 'runtime-id.txt')) -and
     (Test-Path $marker) -and (Test-Path $pythonExe) -and (Test-Path (Join-Path $runtime 'node.exe')) -and
+    $cachedFfmpegOk -and
     ((& (Join-Path $runtime 'node.exe') -v) -eq $nodeVersion) -and
     ((Get-Content $marker -Raw -ErrorAction SilentlyContinue).Trim() -eq $stamp)) {
+  Remove-LegacyImageio
   Info '运行环境已就绪（命中缓存），跳过构建'
-  & $pythonExe -c "import cv2, numpy as np, wechatauto, psutil, win32com, uiautomation, pysilk; import winrt.windows.media.ocr, winrt.windows.graphics.imaging, winrt.windows.storage.streams, winrt.windows.devices.enumeration, winrt.windows.media.devices, winrt.windows.foundation, winrt.windows.foundation.collections, winrt.windows.media.playback; print('imports ok')" 2>&1 | Select-Object -Last 2
+  & $pythonExe -c $checkCode 2>&1 | Select-Object -Last 2
   if ($LASTEXITCODE -eq 0) { exit 0 }
   Info '缓存里的依赖不完整，回退到完整构建'
 }
 
 # ---------------------------------------------------------------- 0. 目录
 Step '0/6 准备目录'
-New-Item -ItemType Directory -Force -Path $runtime, $wheelhouse | Out-Null
+New-Item -ItemType Directory -Force -Path $runtime, $wheelhouse, $ffmpegDir | Out-Null
 foreach ($junk in @('.temp', '.uv-cache')) {
   $p = Join-Path $runtime $junk
   if (Test-Path $p) { try { Remove-Item $p -Recurse -Force -ErrorAction Stop; Info "清掉遗留 $junk" } catch { Info "清不掉 $junk（被占用，忽略）" } }
 }
+
+# ---------------------------------------------------------------- 0.5 ffmpeg
+Step '0.5/6 FFmpeg 9.1'
+if (-not (Test-Path -LiteralPath $ffmpegDest -PathType Leaf) -or
+    ((Get-Sha256 $ffmpegDest) -ne $ffmpegArtifactHash)) {
+  Copy-Item -LiteralPath $ffmpegArtifact -Destination $ffmpegDest -Force
+}
+$installedFfmpegHash = Assert-FFmpegBinary $ffmpegDest ([string]$ffmpegLock.version)
+if ($installedFfmpegHash -ne $ffmpegArtifactHash) { Fail '复制后的 FFmpeg 哈希与输入产物不一致' }
+Info "runtime\ffmpeg\bin\ffmpeg.exe 9.1 sha256=$installedFfmpegHash"
 
 # ---------------------------------------------------------------- 1. node
 Step '1/6 node.exe'
@@ -239,10 +304,10 @@ for ($round = 1; $round -le 20; $round++) {
 if ($LASTEXITCODE -ne 0) { $out | Select-Object -Last 20; Fail '依赖安装没在 20 轮内收敛' }
 # 装成功才留标记：下次命中缓存时就能跳过整段下载
 if ($LASTEXITCODE -eq 0) { New-Item -ItemType File -Force -Path (Join-Path $wheelhouse 'wheelhouse.ok') | Out-Null }
-
-# 旧 runtime 复用时 pip install 不会自动卸载已经移出依赖表的包。
 & $pythonExe -m pip uninstall -y winsdk opencv-python *> $null
 Info '已清理旧的 winsdk / opencv-python'
+
+Remove-LegacyImageio
 
 # ---------------------------------------------------------------- 4.5 vendored wechatauto
 # wechatauto-replica 不从 PyPI 装：仓库里 vendor/wechatauto 是固定版本的原样源码
@@ -275,7 +340,7 @@ foreach ($f in $actual) {
 Info "MANIFEST 校验通过（$($actual.Count) 个文件）"
 
 $destPkg = Join-Path $sitePackages 'wechatauto'
-$destDistInfo = Join-Path $sitePackages 'wechatauto_replica-1.3.0.10.dist-info'
+$destDistInfo = Join-Path $sitePackages 'wechatauto_replica-1.3.0.13.dist-info'
 # 旧元数据会让 importlib.metadata 仍读出旧版；移出运行环境并留可恢复备份。
 $oldDistInfos = @(Get-ChildItem -LiteralPath $sitePackages -Directory -Filter 'wechatauto_replica-*.dist-info')
 if ($oldDistInfos.Count -gt 0) {
@@ -306,7 +371,7 @@ if (-not $vendorVer) {
   if ($metaLine) { $vendorVer = $metaLine.Matches[0].Groups[1].Value.Trim() }
 }
 if (-not $vendorVer) { Fail '拿不到 vendored wechatauto 的版本（__version__ 与 METADATA 都没有），拒绝继续构建' }
-if ($vendorVer -ne '1.3.0.10') { Fail ("vendored wechatauto 版本是 {0}，脚本按 1.3.0.10 校验；升级时请同步改这里与版本测试" -f $vendorVer) }
+if ($vendorVer -ne '1.3.0.13') { Fail ("vendored wechatauto 版本是 {0}，脚本按 1.3.0.13 校验；升级时请同步改这里与版本测试" -f $vendorVer) }
 Info "wechatauto $vendorVer（来自 vendor/，未走 PyPI）"
 
 # ---------------------------------------------------------------- 5. pywin32 postinstall
@@ -329,7 +394,6 @@ Info "已复制 bridge\compat\cv2 → site-packages\cv2（sha256 $cv2Hash）"
 
 # ---------------------------------------------------------------- 6. 自检 + manifest
 Step '6/6 自检与 manifest'
-$checkCode = "import cv2, numpy as np, wechatauto, psutil, win32com, uiautomation, comtypes, pysilk; import winrt.windows.media.ocr, winrt.windows.graphics.imaging, winrt.windows.storage.streams, winrt.windows.devices.enumeration, winrt.windows.media.devices, winrt.windows.foundation, winrt.windows.foundation.collections, winrt.windows.media.playback; gray = cv2.cvtColor(np.zeros((12, 12, 3), np.uint8), cv2.COLOR_RGB2GRAY); assert cv2.matchTemplate(gray, cv2.resize(gray, (5, 5)), cv2.TM_CCOEFF_NORMED).shape == (8, 8); print('imports ok, wechatauto ' + str(getattr(wechatauto, '__version__', '')))"
 $check = & $pythonExe -c $checkCode 2>&1
 if ($LASTEXITCODE -ne 0) { $check | Select-Object -Last 6; Fail '依赖导入失败' }
 Info $check
@@ -363,6 +427,9 @@ Get-ChildItem $pythonDir -Recurse -Directory -Filter '__pycache__' -ErrorAction 
 Get-ChildItem $sitePackages -Recurse -Directory -ErrorAction SilentlyContinue |
   Where-Object { $_.Name -in @('tests', 'test') } |
   Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+& $nodeExe (Join-Path $root 'scripts\prune-runtime.js') $runtime
+if ($LASTEXITCODE -ne 0) { Fail '运行库保守裁剪失败' }
+foreach ($tool in @('pip', 'setuptools', 'wheel')) { $packagesObj.Remove($tool) }
 $after = (Get-ChildItem $pythonDir -Recurse -File | Measure-Object Length -Sum).Sum
 Info ("  省了 {0:N1} MB（{1:N1} → {2:N1} MB）" -f (($before - $after) / 1MB), ($before / 1MB), ($after / 1MB))
 
@@ -373,8 +440,15 @@ $manifest = [ordered]@{
   builtAt  = (Get-Date).ToString('yyyy-MM-ddTHH:mm:sszzz')
   node     = [ordered]@{ version = (& $nodeExe -v).Trim(); sha256 = (& $hash $nodeExe) }
   python   = [ordered]@{ version = $PythonVersion; tag = $pyTag; url = $PythonUrl; sha256 = (& $hash $pythonExe) }
+  ffmpeg   = [ordered]@{
+    version      = [string]$ffmpegLock.version
+    sourceSha256 = [string]$ffmpegLock.sha256
+    sha256       = $installedFfmpegHash
+    path         = 'runtime/ffmpeg/bin/ffmpeg.exe'
+  }
   packages = $packagesObj
   compat   = [ordered]@{ cv2 = $cv2Hash }
+  pruning  = [ordered]@{ profile = 1; scriptSha256 = $pruneHash }
   sizes    = [ordered]@{
     pythonMB     = [math]::Round($pyFiles.Sum / 1MB, 1)
     wheelhouseMB = [math]::Round(((Get-ChildItem $wheelhouse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
@@ -384,7 +458,7 @@ $manifestPath = Join-Path $runtime 'manifest.json'
 [IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
 
 # 排除构建时间，只有依赖、供应商源码或运行时二进制变化才需要重新下载完整包。
-$identity = "$stamp|$($manifest.node.sha256)|$($manifest.python.sha256)|$($manifest.packages | ConvertTo-Json -Compress -Depth 5)"
+$identity = "$stamp|$($manifest.node.sha256)|$($manifest.python.sha256)|$($manifest.ffmpeg.sha256)|$($manifest.packages | ConvertTo-Json -Compress -Depth 5)"
 $sha = [Security.Cryptography.SHA256]::Create()
 $id = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity))).Replace('-', '').ToLowerInvariant()
 [IO.File]::WriteAllText((Join-Path $runtime 'runtime-id.txt'), $id, [Text.Encoding]::ASCII)
@@ -393,6 +467,9 @@ $id = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($
 Write-Host "`n✓ runtime 就绪" -ForegroundColor Green
 Info "python : $(& $pythonExe -c 'import sys;print(sys.version.split()[0])')（$($manifest.sizes.pythonMB) MB）"
 Info "node   : $(& $nodeExe -v)"
+Info "ffmpeg : $($manifest.ffmpeg.version)（$installedFfmpegHash）"
 Info "包数量 : $($packagesObj.Count)"
 Info "manifest: runtime\manifest.json"
+& $nodeExe (Join-Path $root 'scripts\runtime-integrity.js') --write
+if ($LASTEXITCODE -ne 0) { Fail '运行库逐文件清单生成失败' }
 Info "提醒：wheelhouse（$($manifest.sizes.wheelhouseMB) MB）只是构建缓存，打安装包时要排除。"

@@ -1,5 +1,7 @@
+import shutil
 import tempfile
 import unittest
+import wave
 from unittest import mock
 from pathlib import Path
 
@@ -38,6 +40,20 @@ class LinuxMediaTests(unittest.TestCase):
         self.assertEqual(click.call_count,2)
         self.assertIn(['pactl', 'set-default-source', 'old-source'], calls)
         self.assertIn(['pactl', 'unload-module', '42'], calls)
+
+    def test_voice_duration_reads_local_wav_with_system_ffprobe(self):
+        ffprobe = shutil.which("ffprobe")
+        if not ffprobe:
+            self.skipTest("system ffprobe is required")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "voice.wav"
+            with wave.open(str(path), "wb") as output:
+                output.setnchannels(1)
+                output.setsampwidth(2)
+                output.setframerate(16000)
+                output.writeframes(b"\x00\x00" * 16000)
+            duration = VoicePressSender(mock.Mock())._duration(ffprobe, path)
+        self.assertAlmostEqual(duration, 1.0, places=2)
 
     def test_manual_control_blocks_voice_before_any_media_access(self):
         with tempfile.TemporaryDirectory() as directory:

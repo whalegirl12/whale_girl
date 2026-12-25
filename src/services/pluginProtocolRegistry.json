@@ -118,7 +118,6 @@
         "process.cancel@1",
         "voice.settings@1",
         "message.status@1",
-        "message.sendImage@1",
         "care.context@1",
         "relay.start@1",
         "relay.status@1",
@@ -480,8 +479,8 @@
       "enabled": true
     },
     "settings.read@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "empty-object",
+      "outputSchema": "settings.read.output@1",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
@@ -501,22 +500,22 @@
       "enabled": true
     },
     "persona.read@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "empty-object",
+      "outputSchema": "persona.read.output@1",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
     },
     "memory.recent@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "memory.recent.input@1",
+      "outputSchema": "memory.recent.output@1",
       "sideEffect": "read-chat-history",
       "requiresConsent": true,
       "enabled": true
     },
     "reminders.list@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "reminders.list.input@1",
+      "outputSchema": "reminders.list.output@1",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
@@ -529,63 +528,63 @@
       "enabled": true
     },
     "reminders.cancel@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "reminders.cancel.input@1",
+      "outputSchema": "reminders.cancel.output@1",
       "sideEffect": "local-write",
       "requiresConsent": true,
       "enabled": true
     },
     "stickers.status@1": {
-      "inputSchema": "json",
+      "inputSchema": "empty-object",
       "outputSchema": "json",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
     },
     "diary.status@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "empty-object",
+      "outputSchema": "diary.status.output@1",
       "sideEffect": "read-diary",
       "requiresConsent": true,
       "enabled": true
     },
     "moments.latest@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "empty-object",
+      "outputSchema": "moments.latest.output@1",
       "sideEffect": "read-moments",
       "requiresConsent": true,
       "enabled": true
     },
     "care.decide@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "care.decide.input@1",
+      "outputSchema": "care.decide.output@1",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
     },
     "care.context@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "empty-object",
+      "outputSchema": "care.context.output@1",
       "sideEffect": "read-contacts",
       "requiresConsent": true,
       "enabled": true
     },
     "contacts.search@1": {
-      "inputSchema": "json",
+      "inputSchema": "contacts.search.input@1",
       "outputSchema": "json",
       "sideEffect": "read-contacts",
       "requiresConsent": true,
       "enabled": true
     },
     "wechat.status@1": {
-      "inputSchema": "json",
+      "inputSchema": "empty-object",
       "outputSchema": "json",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
     },
     "bridge.status@1": {
-      "inputSchema": "json",
+      "inputSchema": "empty-object",
       "outputSchema": "json",
       "sideEffect": "none",
       "requiresConsent": false,
@@ -599,204 +598,204 @@
       "enabled": true
     },
     "plugins.status@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "empty-object",
+      "outputSchema": "plugins.status.output@1",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
     },
     "reminders.rules@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "empty-object",
+      "outputSchema": "reminders.rules.output@1",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
     },
     "reminders.enqueue@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "reminders.enqueue.input@1",
+      "outputSchema": "reminders.enqueue.output@1",
       "sideEffect": "external-message",
       "requiresConsent": true,
       "enabled": true
     },
     "reminders.due@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "empty-object",
+      "outputSchema": "reminders.due.output@1",
       "sideEffect": "local-write",
       "requiresConsent": false,
       "enabled": true
     },
     "reminders.ack@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "reminders.ack.input@1",
+      "outputSchema": "reminders.ack.output@1",
       "sideEffect": "local-write",
       "requiresConsent": false,
       "enabled": true
     },
     "reminders.permission@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "reminders.permission.input@1",
+      "outputSchema": "reminders.permission.output@1",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
     },
     "stickers.enqueue@1": {
-      "inputSchema": "json",
+      "inputSchema": "stickers.enqueue.input@1",
       "outputSchema": "json",
       "sideEffect": "external-message",
       "requiresConsent": true,
       "enabled": true
     },
     "stickers.gate@1": {
-      "inputSchema": "json",
+      "inputSchema": "stickers.gate.input@1",
       "outputSchema": "json",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
     },
     "stickers.pending@1": {
-      "inputSchema": "json",
+      "inputSchema": "empty-object",
       "outputSchema": "json",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
     },
     "stickers.claim@1": {
-      "inputSchema": "json",
+      "inputSchema": "stickers.claim.input@1",
       "outputSchema": "json",
       "sideEffect": "local-write",
       "requiresConsent": false,
       "enabled": true
     },
     "stickers.ack@1": {
-      "inputSchema": "json",
+      "inputSchema": "stickers.ack.input@1",
       "outputSchema": "json",
       "sideEffect": "local-write",
       "requiresConsent": false,
       "enabled": true
     },
     "stickers.cancel@1": {
-      "inputSchema": "json",
+      "inputSchema": "stickers.cancel.input@1",
       "outputSchema": "json",
       "sideEffect": "local-write",
       "requiresConsent": false,
       "enabled": true
     },
     "diary.generate@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "empty-object",
+      "outputSchema": "diary.status.output@1",
       "sideEffect": "billable-model-call",
       "requiresConsent": true,
       "enabled": true
     },
     "diary.read@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "diary.read.input@1",
+      "outputSchema": "diary.read.output@1",
       "sideEffect": "read-diary",
       "requiresConsent": true,
       "enabled": true
     },
     "digest.status@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "empty-object",
+      "outputSchema": "digest.status.output@1",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
     },
     "moments.snapshot@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "empty-object",
+      "outputSchema": "moments.snapshot.output@1",
       "sideEffect": "none",
       "requiresConsent": true,
       "enabled": true
     },
     "moments.request@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "moments.request.input@1",
+      "outputSchema": "moments.result.output@1",
       "sideEffect": "read-moments",
       "requiresConsent": true,
       "enabled": true
     },
     "moments.action@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "moments.action.input@1",
+      "outputSchema": "moments.result.output@1",
       "sideEffect": "external-action",
       "requiresConsent": true,
       "enabled": true
     },
     "moments.result@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "moments.result.input@1",
+      "outputSchema": "moments.result.output@1",
       "sideEffect": "none",
       "requiresConsent": true,
       "enabled": true
     },
     "moments.publish@1": {
-      "inputSchema": "json",
+      "inputSchema": "moments.publish.input@1",
       "outputSchema": "json",
       "sideEffect": "external-message",
       "requiresConsent": true,
       "enabled": true
     },
     "moments.settings@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "empty-object",
+      "outputSchema": "moments.settings.output@1",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
     },
     "moments.claim@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "moments.claim.input@1",
+      "outputSchema": "moments.claim.output@1",
       "sideEffect": "local-write",
       "requiresConsent": false,
       "enabled": true
     },
     "moments.complete@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "moments.complete.input@1",
+      "outputSchema": "moments.complete.output@1",
       "sideEffect": "local-write",
       "requiresConsent": false,
       "enabled": true
     },
     "contacts.get@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "contacts.get.input@1",
+      "outputSchema": "contacts.get.output@1",
       "sideEffect": "read-contacts",
       "requiresConsent": true,
       "enabled": true
     },
     "contacts.list@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "contacts.list.input@1",
+      "outputSchema": "contacts.list.output@1",
       "sideEffect": "read-contacts",
       "requiresConsent": true,
       "enabled": true
     },
     "persona.write@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "persona.write.input@1",
+      "outputSchema": "persona.write.output@1",
       "sideEffect": "local-write",
       "requiresConsent": true,
       "enabled": true
     },
     "settings.write@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "settings.write.input@1",
+      "outputSchema": "settings.write.output@1",
       "sideEffect": "local-write",
       "requiresConsent": true,
       "enabled": true
     },
     "memory.recall@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "memory.recall.input@1",
+      "outputSchema": "memory.recall.output@1",
       "sideEffect": "read-memory",
       "requiresConsent": true,
       "enabled": true
     },
     "memory.write@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "memory.write.input@1",
+      "outputSchema": "memory.write.output@1",
       "sideEffect": "local-write",
       "requiresConsent": true,
       "enabled": true
@@ -823,15 +822,15 @@
       "enabled": true
     },
     "reminders.pendingFor@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "reminders.pendingFor.input@1",
+      "outputSchema": "reminders.pendingFor.output@1",
       "sideEffect": "none",
       "requiresConsent": false,
       "enabled": true
     },
     "contacts.sync@1": {
-      "inputSchema": "json",
-      "outputSchema": "json",
+      "inputSchema": "contacts.sync.input@1",
+      "outputSchema": "contacts.sync.output@1",
       "sideEffect": "local-write",
       "requiresConsent": false,
       "enabled": true
@@ -859,7 +858,7 @@
     },
     "voice.settings@1": {
       "inputSchema": "voice.settings.input@1",
-      "outputSchema": "json",
+      "outputSchema": "voice.settings.output@1",
       "sideEffect": "none",
       "requiresConsent": true,
       "enabled": true
@@ -2926,6 +2925,2847 @@
         "port"
       ],
       "additionalProperties": false
+    },
+    "settings.read.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "mock": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "providerLabel": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "needsKey": {
+          "type": "boolean"
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "baseUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "temperature": {
+          "type": "number"
+        },
+        "thinking": {
+          "type": "boolean"
+        },
+        "chatThinkingTokens": {
+          "type": "number"
+        },
+        "thinkingMaxTokens": {
+          "type": "number"
+        },
+        "keyMasked": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "hasKey": {
+          "type": "boolean"
+        },
+        "userName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "vision": {
+          "type": "object",
+          "properties": {
+            "configured": {
+              "type": "boolean"
+            },
+            "keyMasked": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "model": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "baseUrl": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "manual": {
+              "type": "boolean"
+            },
+            "auto": {
+              "type": "boolean"
+            },
+            "custom": {
+              "type": "boolean"
+            },
+            "provider": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "local": {
+              "type": "boolean"
+            },
+            "supported": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "capabilityHint": {
+              "type": "string",
+              "maxLength": 1000
+            },
+            "hint": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "required": [
+            "configured",
+            "keyMasked",
+            "model",
+            "baseUrl",
+            "manual",
+            "auto",
+            "custom",
+            "provider",
+            "local",
+            "supported",
+            "capabilityHint",
+            "hint"
+          ],
+          "additionalProperties": false
+        },
+        "voice": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "auto": {
+              "type": "boolean"
+            },
+            "supported": {
+              "type": "boolean"
+            },
+            "provider": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "model": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "baseUrl": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "hint": {
+              "type": "string",
+              "maxLength": 1000
+            },
+            "hasKey": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled",
+            "auto",
+            "supported",
+            "provider",
+            "model",
+            "baseUrl",
+            "hint",
+            "hasKey"
+          ],
+          "additionalProperties": false
+        },
+        "search": {
+          "type": "object",
+          "properties": {
+            "auto": {
+              "type": "boolean"
+            },
+            "mode": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "locked": {
+              "type": "boolean"
+            },
+            "uiApiEnabled": {
+              "type": "boolean"
+            },
+            "nativeWebSearch": {
+              "type": "boolean"
+            },
+            "nativeReadUrl": {
+              "type": "boolean"
+            },
+            "hint": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "auto",
+            "mode",
+            "locked",
+            "uiApiEnabled",
+            "nativeWebSearch",
+            "nativeReadUrl",
+            "hint"
+          ],
+          "additionalProperties": false
+        },
+        "providers": {
+          "type": "object"
+        },
+        "group": {
+          "type": "object",
+          "properties": {
+            "requireAt": {
+              "type": "boolean"
+            },
+            "freeChat": {
+              "type": "boolean"
+            },
+            "freeChatChance": {
+              "type": "number"
+            },
+            "cooldownSec": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "requireAt",
+            "freeChat",
+            "freeChatChance",
+            "cooldownSec"
+          ],
+          "additionalProperties": false
+        },
+        "configFile": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "dataDir": {
+          "type": "string",
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "ok",
+        "mock",
+        "provider",
+        "providerLabel",
+        "needsKey",
+        "model",
+        "baseUrl",
+        "temperature",
+        "thinking",
+        "chatThinkingTokens",
+        "thinkingMaxTokens",
+        "keyMasked",
+        "hasKey",
+        "userName",
+        "vision",
+        "voice",
+        "search",
+        "providers",
+        "group",
+        "configFile",
+        "dataDir"
+      ],
+      "additionalProperties": false
+    },
+    "settings.write.input@1": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "baseUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "apiKey": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "visionApiKey": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "visionModel": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "visionProvider": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "visionBaseUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "visionCopyFromChat": {
+          "type": "boolean"
+        },
+        "mock": {
+          "type": "boolean"
+        },
+        "userName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2
+        },
+        "thinking": {
+          "type": "boolean"
+        },
+        "group": {
+          "type": "object",
+          "properties": {
+            "requireAt": {
+              "type": "boolean"
+            },
+            "freeChat": {
+              "type": "boolean"
+            },
+            "freeChatChance": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "cooldownSec": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 3600
+            }
+          },
+          "additionalProperties": false
+        },
+        "cover": {
+          "type": [
+            "object",
+            "string",
+            "null"
+          ]
+        },
+        "coverDataRoot": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "coverRoot": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "dataRoot": {
+          "type": "string",
+          "maxLength": 1000
+        }
+      },
+      "additionalProperties": false
+    },
+    "settings.write.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "status": {
+          "type": "object"
+        },
+        "settings": {
+          "type": "object",
+          "properties": {
+            "mock": {
+              "type": "boolean"
+            },
+            "provider": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "providerLabel": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "needsKey": {
+              "type": "boolean"
+            },
+            "model": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "baseUrl": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "keyMasked": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "thinking": {
+              "type": "boolean"
+            },
+            "userName": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "vision": {
+              "type": "object",
+              "properties": {
+                "configured": {
+                  "type": "boolean"
+                },
+                "keyMasked": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "model": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "baseUrl": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "manual": {
+                  "type": "boolean"
+                },
+                "auto": {
+                  "type": "boolean"
+                },
+                "custom": {
+                  "type": "boolean"
+                },
+                "provider": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "local": {
+                  "type": "boolean"
+                },
+                "supported": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "capabilityHint": {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                "hint": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              },
+              "required": [
+                "configured",
+                "keyMasked",
+                "model",
+                "baseUrl",
+                "manual",
+                "auto",
+                "custom",
+                "provider",
+                "local",
+                "supported",
+                "capabilityHint",
+                "hint"
+              ],
+              "additionalProperties": false
+            },
+            "voice": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "auto": {
+                  "type": "boolean"
+                },
+                "supported": {
+                  "type": "boolean"
+                },
+                "provider": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "model": {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                "baseUrl": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "hint": {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                "hasKey": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "enabled",
+                "auto",
+                "supported",
+                "provider",
+                "model",
+                "baseUrl",
+                "hint",
+                "hasKey"
+              ],
+              "additionalProperties": false
+            },
+            "search": {
+              "type": "object",
+              "properties": {
+                "auto": {
+                  "type": "boolean"
+                },
+                "mode": {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "locked": {
+                  "type": "boolean"
+                },
+                "uiApiEnabled": {
+                  "type": "boolean"
+                },
+                "nativeWebSearch": {
+                  "type": "boolean"
+                },
+                "nativeReadUrl": {
+                  "type": "boolean"
+                },
+                "hint": {
+                  "type": "string",
+                  "maxLength": 1000
+                }
+              },
+              "required": [
+                "auto",
+                "mode",
+                "locked",
+                "uiApiEnabled",
+                "nativeWebSearch",
+                "nativeReadUrl",
+                "hint"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "mock",
+            "provider",
+            "providerLabel",
+            "needsKey",
+            "model",
+            "baseUrl",
+            "keyMasked",
+            "thinking",
+            "userName",
+            "vision",
+            "voice",
+            "search"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ok",
+        "status",
+        "settings"
+      ],
+      "additionalProperties": false
+    },
+    "persona.read.output@1": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "maxItems": 20
+        },
+        "age": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "job": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "appearance": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "personality": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "background": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "tone": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "style": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "customPrompt": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "interests": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "maxItems": 20
+        },
+        "master": {
+          "type": "object",
+          "properties": {
+            "wxids": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "maxItems": 20
+            },
+            "names": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "maxItems": 20
+            }
+          },
+          "required": [
+            "wxids",
+            "names"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "name",
+        "ownerName",
+        "aliases",
+        "age",
+        "job",
+        "appearance",
+        "personality",
+        "background",
+        "tone",
+        "style",
+        "customPrompt",
+        "interests",
+        "master"
+      ],
+      "additionalProperties": false
+    },
+    "persona.write.input@1": {
+      "type": "object",
+      "properties": {
+        "reset": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "job": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "appearance": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "personality": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "background": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "age": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 120
+        },
+        "customPrompt": {
+          "type": "string",
+          "maxLength": 200000
+        },
+        "preset": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "emotions": {
+          "type": "boolean"
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "maxItems": 30
+        },
+        "masterRoast": {
+          "type": "boolean"
+        },
+        "proactive": {
+          "type": "boolean"
+        },
+        "opinions": {
+          "type": "boolean"
+        },
+        "links": {
+          "type": "boolean"
+        },
+        "freeChat": {
+          "type": "boolean"
+        },
+        "emojiChance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "maxBubbles": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8
+        },
+        "privateMaxChars": {
+          "type": "integer",
+          "minimum": 40,
+          "maximum": 800
+        },
+        "groupMaxChars": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 300
+        },
+        "historyTurns": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 400
+        },
+        "groupHistoryTurns": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 300
+        },
+        "emoji": {
+          "type": "string",
+          "enum": [
+            "关",
+            "少",
+            "正常",
+            "多"
+          ]
+        },
+        "mutedGroups": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "maxItems": 30
+        },
+        "sourcePreset": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "additionalProperties": false
+    },
+    "persona.write.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "persona": {
+          "type": "object"
+        },
+        "tokenCheck": {
+          "type": "object"
+        },
+        "warnings": {
+          "type": "array"
+        },
+        "llm": {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "providerLabel": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "model": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "mock": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "provider",
+            "providerLabel",
+            "model",
+            "mock"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "memory.recent.input@1": {
+      "type": "object",
+      "properties": {
+        "chatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "platform": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "chatType": {
+          "type": "string",
+          "enum": [
+            "private",
+            "group"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "includeIdentity": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "chatId"
+      ],
+      "additionalProperties": false
+    },
+    "memory.recent.output@1": {
+      "type": "object",
+      "properties": {
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "role": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "assistant"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 16000
+              },
+              "ts": {
+                "type": "number"
+              },
+              "uid": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 80
+              }
+            },
+            "required": [
+              "role",
+              "text",
+              "ts"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "messages"
+      ],
+      "additionalProperties": false
+    },
+    "memory.recall.input@1": {
+      "type": "object",
+      "properties": {
+        "chatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "platform": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "chatType": {
+          "type": "string",
+          "enum": [
+            "private",
+            "group"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "chatId",
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "memory.recall.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "maxLength": 2000
+              },
+              "ts": {
+                "type": "number"
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "text",
+              "ts",
+              "score"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 20
+        }
+      },
+      "required": [
+        "ok",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "memory.write.input@1": {
+      "type": "object",
+      "properties": {
+        "chatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "platform": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "chatType": {
+          "type": "string",
+          "enum": [
+            "private",
+            "group"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "message",
+            "note"
+          ]
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "chatId",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "memory.write.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "message",
+            "note"
+          ]
+        },
+        "stored": {
+          "type": "boolean"
+        },
+        "remembered": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "ts": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "ok",
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "reminders.list.input@1": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "additionalProperties": true
+    },
+    "reminders.list.output@1": {
+      "type": "object",
+      "properties": {
+        "reminders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "chatId": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 20000
+              },
+              "dueAt": {
+                "type": "number"
+              },
+              "status": {
+                "type": "string",
+                "maxLength": 40
+              }
+            },
+            "required": [
+              "id",
+              "chatId",
+              "text",
+              "dueAt",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "reminders"
+      ],
+      "additionalProperties": false
+    },
+    "reminders.cancel.input@1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "reminders.cancel.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "reminders.pendingFor.input@1": {
+      "type": "object",
+      "properties": {
+        "chatId": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "reminders.pendingFor.output@1": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "dueAt": {
+                "type": "number"
+              },
+              "status": {
+                "type": "string",
+                "maxLength": 40
+              }
+            },
+            "required": [
+              "id",
+              "text",
+              "dueAt",
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 50
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "reminders.rules.output@1": {
+      "type": "object",
+      "properties": {
+        "rules": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "maxPerDay": {
+              "type": "number"
+            },
+            "quietAfterMinutes": {
+              "type": "number"
+            },
+            "sentToday": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "enabled",
+            "maxPerDay",
+            "quietAfterMinutes",
+            "sentToday"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "rules"
+      ],
+      "additionalProperties": false
+    },
+    "reminders.enqueue.input@1": {
+      "type": "object",
+      "properties": {
+        "chatId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "chatType": {
+          "type": "string",
+          "enum": [
+            "private",
+            "group"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "kind": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "delivery": {
+          "type": "string",
+          "enum": [
+            "text",
+            "voice"
+          ]
+        }
+      },
+      "required": [
+        "chatId",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "reminders.enqueue.output@1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "dueAt": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "id",
+        "dueAt",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "reminders.due.output@1": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "nextDueAt": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "now": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "items",
+        "nextDueAt",
+        "now"
+      ],
+      "additionalProperties": false
+    },
+    "reminders.ack.input@1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "uncertain": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "reminders.ack.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "item": {
+          "type": "object"
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "statusCode": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "reminders.permission.input@1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "reminders.permission.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "stickers.enqueue.input@1": {
+      "type": "object",
+      "properties": {
+        "emotion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "chat": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "emotion",
+        "chat"
+      ],
+      "additionalProperties": false
+    },
+    "stickers.gate.input@1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 80
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "stickers.claim.input@1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "stickers.ack.input@1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "id",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "stickers.cancel.input@1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "chatUsername": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "required": [
+        "id",
+        "generation",
+        "chatUsername"
+      ],
+      "additionalProperties": false
+    },
+    "diary.status.output@1": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "idle",
+                "running",
+                "done",
+                "failed",
+                "empty"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 4000
+            },
+            "file": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "time": {
+              "type": "string",
+              "maxLength": 40
+            },
+            "sendToOwner": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "status",
+            "message",
+            "file"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "diary.read.input@1": {
+      "type": "object",
+      "properties": {
+        "day": {
+          "type": "string",
+          "maxLength": 40
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "diary.read.output@1": {
+      "type": "object",
+      "properties": {
+        "day": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "text": {
+          "type": "string"
+        },
+        "found": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "day",
+        "text",
+        "found"
+      ],
+      "additionalProperties": false
+    },
+    "digest.status.output@1": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "idle",
+                "running",
+                "done",
+                "empty",
+                "failed"
+              ]
+            },
+            "message": {
+              "type": "string",
+              "maxLength": 4000
+            },
+            "range": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "generatedAt": {
+              "type": "number"
+            },
+            "text": {
+              "type": "string"
+            },
+            "stats": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "day": {
+                  "type": "string",
+                  "maxLength": 20
+                },
+                "range": {
+                  "type": "string",
+                  "maxLength": 20
+                },
+                "chats": {
+                  "type": "number"
+                },
+                "messages": {
+                  "type": "number"
+                },
+                "people": {
+                  "type": "number"
+                },
+                "truncated": {
+                  "type": "boolean"
+                },
+                "since": {
+                  "type": "number"
+                },
+                "until": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "day",
+                "range",
+                "chats",
+                "messages",
+                "people",
+                "truncated",
+                "since",
+                "until"
+              ],
+              "additionalProperties": false
+            },
+            "modelReady": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "status",
+            "message",
+            "text",
+            "stats"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "moments.latest.output@1": {
+      "type": "object",
+      "properties": {
+        "latest": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "latest"
+      ],
+      "additionalProperties": false
+    },
+    "moments.snapshot.output@1": {
+      "type": "object",
+      "properties": {
+        "snapshot": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "snapshot"
+      ],
+      "additionalProperties": false
+    },
+    "moments.request.input@1": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "keyword": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "username": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "own": {
+          "type": "boolean"
+        },
+        "account": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "additionalProperties": false
+    },
+    "moments.action.input@1": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "publisher": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "keyword": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "replyTo": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "account": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "required": [
+        "action",
+        "publisher",
+        "keyword"
+      ],
+      "additionalProperties": false
+    },
+    "moments.result.input@1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "moments.result.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "reading",
+            "executing",
+            "done",
+            "failed",
+            "unconfirmed",
+            "cancelled"
+          ]
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "nickname": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 6000
+              },
+              "create_time": {
+                "type": "number"
+              },
+              "imageCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "videoCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "own": {
+                "type": ["boolean", "null"]
+              },
+              "likedByMe": {
+                "type": ["boolean", "null"]
+              },
+              "commentedByMe": {
+                "type": ["boolean", "null"]
+              }
+            },
+            "required": [
+              "id",
+              "nickname",
+              "text",
+              "create_time",
+              "imageCount",
+              "videoCount",
+              "own",
+              "likedByMe",
+              "commentedByMe"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "ok",
+        "id",
+        "status",
+        "error",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "moments.publish.input@1": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "test",
+            "gate"
+          ]
+        },
+        "withImage": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "account": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "additionalProperties": false
+    },
+    "moments.settings.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "settings": {
+          "type": "object",
+          "properties": {
+            "autoLike": {
+              "type": "boolean"
+            },
+            "autoLikeMaxPerDay": {
+              "type": "number"
+            },
+            "autoReadEveryHours": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "autoLike",
+            "autoLikeMaxPerDay",
+            "autoReadEveryHours"
+          ],
+          "additionalProperties": false
+        },
+        "publish": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "featureEnabled": {
+              "type": "boolean"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "withImage": {
+              "type": "boolean"
+            },
+            "account": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "interval": {
+              "type": "number"
+            },
+            "maxPerDay": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "featureEnabled",
+            "enabled",
+            "withImage",
+            "account",
+            "interval",
+            "maxPerDay"
+          ],
+          "additionalProperties": false
+        },
+        "status": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "nextCheckAt": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "status": {
+              "type": "string",
+              "maxLength": 40
+            },
+            "count": {
+              "type": "number"
+            },
+            "preview": {
+              "type": "string",
+              "maxLength": 4000
+            },
+            "category": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "image": {
+              "type": "boolean"
+            },
+            "imageReason": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "error": {
+              "type": "string",
+              "maxLength": 500
+            }
+          },
+          "required": [
+            "nextCheckAt",
+            "status",
+            "count",
+            "preview",
+            "category",
+            "image",
+            "imageReason",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ok",
+        "settings",
+        "publish",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "moments.claim.input@1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "account": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "begin": {
+          "type": "boolean"
+        },
+        "publishOnly": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "moments.claim.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "job": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "query": {
+              "type": "object"
+            },
+            "action": {
+              "type": "string",
+              "maxLength": 40
+            }
+          },
+          "required": [
+            "id",
+            "query",
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        "allowed": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "moments.complete.input@1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "account": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 100
+        },
+        "performed": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "publishStatus": {
+          "type": "string",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "id",
+        "account"
+      ],
+      "additionalProperties": false
+    },
+    "moments.complete.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "nickname": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 6000
+              },
+              "create_time": {
+                "type": "number"
+              },
+              "imageCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "videoCount": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "own": {
+                "type": ["boolean", "null"]
+              },
+              "likedByMe": {
+                "type": ["boolean", "null"]
+              },
+              "commentedByMe": {
+                "type": ["boolean", "null"]
+              }
+            },
+            "required": [
+              "id",
+              "nickname",
+              "text",
+              "create_time",
+              "imageCount",
+              "videoCount",
+              "own",
+              "likedByMe",
+              "commentedByMe"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false
+    },
+    "contacts.search.input@1": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "all",
+            "friend",
+            "user",
+            "group"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "contacts.get.input@1": {
+      "type": "object",
+      "properties": {
+        "wxid": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "additionalProperties": false
+    },
+    "contacts.get.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "contact": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "wxid": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "remark": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "isGroup": {
+              "type": "boolean"
+            },
+            "label": {
+              "type": "string",
+              "maxLength": 120
+            }
+          },
+          "required": [
+            "wxid",
+            "name",
+            "remark",
+            "isGroup",
+            "label"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ok",
+        "contact"
+      ],
+      "additionalProperties": false
+    },
+    "contacts.list.input@1": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "all",
+            "user",
+            "group"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000
+        }
+      },
+      "additionalProperties": false
+    },
+    "contacts.list.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "account": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "wxid": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "remark": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "isGroup": {
+                "type": "boolean"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 120
+              }
+            },
+            "required": [
+              "wxid",
+              "name",
+              "remark",
+              "isGroup",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 2000
+        }
+      },
+      "required": [
+        "ok",
+        "account",
+        "updatedAt",
+        "total",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "contacts.sync.input@1": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "maxItems": 10000
+        },
+        "at": {
+          "type": "number"
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "account",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "contacts.sync.output@1": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "const": true,
+          "type": "boolean"
+        },
+        "count": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "number"
+        },
+        "account": {
+          "type": "string",
+          "maxLength": 120
+        }
+      },
+      "required": [
+        "ok",
+        "count",
+        "updatedAt",
+        "account"
+      ],
+      "additionalProperties": false
+    },
+    "care.decide.input@1": {
+      "type": "object",
+      "properties": {
+        "lastSentTs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "sentToday": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "activeWxids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "maxItems": 200
+        }
+      },
+      "additionalProperties": false
+    },
+    "care.decide.output@1": {
+      "type": "object",
+      "properties": {
+        "due": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "target": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "wxid": {
+              "type": "string",
+              "maxLength": 120
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "isGroup": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "master",
+                "other",
+                "group"
+              ]
+            }
+          },
+          "required": [
+            "wxid",
+            "name",
+            "isGroup",
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "wxid": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "isGroup": {
+                "type": "boolean"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "master",
+                  "other",
+                  "group"
+                ]
+              }
+            },
+            "required": [
+              "wxid",
+              "name",
+              "isGroup",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1000
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "maxItems": 20
+        },
+        "gapMinutes": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "waitMinutes": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sentToday": {
+          "type": "number"
+        },
+        "maxPerDay": {
+          "type": "number"
+        },
+        "now": {
+          "type": "string",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "due",
+        "reason",
+        "target",
+        "targets",
+        "windows",
+        "gapMinutes",
+        "waitMinutes",
+        "sentToday",
+        "maxPerDay",
+        "now"
+      ],
+      "additionalProperties": false
+    },
+    "care.context.output@1": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "maxItems": 20
+        },
+        "everyMinutes": {
+          "type": "number"
+        },
+        "jitterMinutes": {
+          "type": "number"
+        },
+        "maxPerDay": {
+          "type": "number"
+        },
+        "quietAfterMinutes": {
+          "type": "number"
+        },
+        "timezone": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "permissions": {
+          "type": "object",
+          "properties": {
+            "onlyMaster": {
+              "type": "boolean"
+            },
+            "allowOthers": {
+              "type": "boolean"
+            },
+            "allowGroups": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "onlyMaster",
+            "allowOthers",
+            "allowGroups"
+          ],
+          "additionalProperties": false
+        },
+        "whitelist": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "maxItems": 500
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "wxid": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "isGroup": {
+                "type": "boolean"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "master",
+                  "other",
+                  "group"
+                ]
+              }
+            },
+            "required": [
+              "wxid",
+              "name",
+              "isGroup",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1000
+        }
+      },
+      "required": [
+        "enabled",
+        "windows",
+        "everyMinutes",
+        "jitterMinutes",
+        "maxPerDay",
+        "quietAfterMinutes",
+        "timezone",
+        "permissions",
+        "whitelist",
+        "targets"
+      ],
+      "additionalProperties": false
+    },
+    "plugins.status.output@1": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "active": {
+          "type": "number"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "level": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4
+              },
+              "version": {
+                "type": "string",
+                "maxLength": 40
+              }
+            },
+            "required": [
+              "id",
+              "level",
+              "version"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1000
+        }
+      },
+      "required": [
+        "enabled",
+        "active",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "voice.settings.output@1": {
+      "type": "object",
+      "properties": {
+        "config": {
+          "type": "object",
+          "properties": {
+            "Enabled": {
+              "type": "boolean"
+            },
+            "Groups": {
+              "type": "boolean"
+            },
+            "Private": {
+              "type": "boolean"
+            },
+            "Probability": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "Provider": {
+              "type": "string",
+              "enum": [
+                "volcengine"
+              ]
+            },
+            "StandardVoice": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "CloneVoice": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "Speed": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 2
+            },
+            "Model": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "Voice": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "Instructions": {
+              "type": "string",
+              "maxLength": 8000
+            }
+          },
+          "required": [
+            "Enabled",
+            "Groups",
+            "Private",
+            "Probability",
+            "Model",
+            "Voice",
+            "Instructions"
+          ],
+          "additionalProperties": false
+        },
+        "presets": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "config",
+        "presets"
+      ],
+      "additionalProperties": false
     }
   },
   "settingsSchema": {
@@ -3001,7 +5841,41 @@
   "themes": {
     "runtime": "theme-runtime",
     "entry": "theme.json",
-    "minAppVersion": "4.4.3",
+    "packageSchema": {
+      "version": 1,
+      "requiredFields": ["schema", "id", "name"],
+      "optionalFields": [
+        "type", "compatibility", "permissions", "settings", "author", "version",
+        "colors", "font", "metrics", "dialog", "background", "preview", "ui"
+      ],
+      "typeValues": ["light", "partial", "full"],
+      "platforms": ["windows", "linux", "macos"],
+      "permissions": [
+        "runtime.read", "runtime.control", "settings.read", "settings.write",
+        "persona.read", "persona.write", "reminders.read", "reminders.write",
+        "stickers.read", "stickers.write", "diagnostics.read", "plugins.read",
+        "voice.read", "voice.write", "moments.read", "moments.write", "persona.content.read", "persona.content.write", "bridge.read", "reminders.settings.read", "reminders.settings.write",
+        "persona.presets.read", "persona.presets.write", "bridge.control", "moments.content.read",
+        "navigation", "storage", "window"
+      ],
+      "settings": {
+        "maxItems": 50,
+        "types": ["boolean", "number"],
+        "keyPattern": "^[a-zA-Z][a-zA-Z0-9_]{0,47}$",
+        "maxLabelChars": 80
+      },
+      "fullLayout": {
+        "fields": ["layout", "engine", "entry", "script", "fallback", "assets"],
+        "layout": "full",
+        "engine": "html",
+        "fallback": "native",
+        "minAppVersion": "4.9.0",
+        "entryExtension": ".html",
+        "scriptExtension": ".js",
+        "maxAssets": 50
+      }
+    },
+    "minAppVersion": "4.5.0",
     "maxEntryBytes": 65536,
     "maxAssetBytes": 2097152,
     "maxBackgroundBytes": 5242880,

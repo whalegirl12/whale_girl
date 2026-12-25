@@ -15,6 +15,7 @@
 !vendor/
 !docs/
 !release-manifest.json
+!tests/fixtures/ffmpeg/
 runtime
 data
 artifacts

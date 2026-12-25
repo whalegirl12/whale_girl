@@ -18,6 +18,11 @@ from bridge.compat import uia_compat
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_tree_markers_accept_moments_page_without_session_list(self):
+        # 4.2.x 的「发现/朋友圈」页没有会话列表；只认会话列表会把正常控件树判成空壳。
+        for marker in ('mmui::MainView', 'mmui::MainTabBar'):
+            self.assertIn(marker, boot.TREE_MARKERS)
+
     def test_unknown_process_owner_can_warm_uia_before_account_confirmation(self):
         for owns, same_chat, expected in [(None, True, True), (None, False, False), (False, True, False)]:
             with self.subTest(owns=owns, same_chat=same_chat):

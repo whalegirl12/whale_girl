@@ -196,13 +196,14 @@ void main() {
     expect(tokens.navigationLayout, 'bottom');
     expect(tokens.navigationStyle, 'underline');
     expect(tokens.navigationLabels, isFalse);
-    expect(tokens.topBarStyle, 'floating');
-    expect(tokens.topBarHeight, 72);
+    expect(tokens.topBarStyle, 'solid');
+    expect(tokens.topBarHeight, 58);
     expect(tokens.topBarBrandTitle, 'My Launcher');
     expect(tokens.topBarBrandIcon, 'sparkle');
-    expect(tokens.topBarShowVersion, isFalse);
-    expect(tokens.topBarShowStatus, isFalse);
-    expect(tokens.topBarActions, ['settings', 'theme']);
+    expect(tokens.topBarShowVersion, isTrue);
+    expect(tokens.topBarShowStatus, isTrue);
+    expect(
+        tokens.topBarActions, ['announcement', 'settings', 'restart', 'power']);
     expect(tokens.navigationItemLabels['status'], '总览');
     expect(tokens.navigationItemIcons['status'], 'dashboard');
     expect(tokens.navigationGroupLabels['workspace'], '主菜单');

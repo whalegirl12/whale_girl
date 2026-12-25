@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:whale_launcher/data/api/launcher_api.dart';
+import 'package:whale_launcher/platform/desktop_endpoint.dart';
 import 'package:whale_launcher/platform/launcher_platform.dart';
 
 // Exercise production spawn and API code with isolated data and no WeChat.
@@ -33,6 +34,17 @@ class _Sandbox extends LauncherPlatform {
   }
 }
 
+Future<int> _waitForExit(Process child,
+    {Duration timeout = const Duration(seconds: 8)}) async {
+  try {
+    return await child.exitCode.timeout(timeout);
+  } on TimeoutException {
+    child.kill();
+    return child.exitCode
+        .timeout(const Duration(seconds: 2), onTimeout: () => -1);
+  }
+}
+
 void main() {
   test('启动器通过生产本地传输访问自管内核，退出后可重新连接', () async {
     final root = Directory.current.parent.path;
@@ -54,11 +66,13 @@ void main() {
     for (var i = 0; i < 2; i++) {
       final info = await platform.startKernel();
       final child = info.process!;
+      String? endpointPath;
       try {
         final endpoint = info.desktopEndpoint!;
         expect(endpoint.pid, child.pid);
         expect(endpoint.key == oldKey, isFalse);
         oldKey = endpoint.key;
+        endpointPath = endpoint.path;
         if (Platform.isWindows) {
           api.useDesktopIpc(
               path: endpoint.path, key: endpoint.key, pid: endpoint.pid);
@@ -73,6 +87,15 @@ void main() {
         }
         expect(snapshot.nodeReady, isTrue, reason: snapshot.error);
         expect(snapshot.kernelPid, child.pid);
+        expect(api.usesDesktopIpc, isTrue);
+        expect(api.endpointVerified, isTrue);
+        expect(api.discoveredPort, isNull);
+        if (Platform.isMacOS) {
+          expect(endpoint.path, startsWith('/'));
+          expect(DesktopEndpoint.validUnixPath(endpoint.path), isTrue);
+          expect(await FileSystemEntity.type(endpoint.path, followLinks: false),
+              FileSystemEntityType.unixDomainSock);
+        }
         expect((await api.get('/api/config')).ok, isTrue);
         expect(File(p.join(dir.path, 'server-port.txt')).existsSync(), isFalse);
         if (Platform.isWindows) {
@@ -89,12 +112,16 @@ void main() {
           expect((await api.status()).bridgeOnline, isTrue);
         }
         await child.stdin.close();
-        expect(await child.exitCode.timeout(const Duration(seconds: 8)), 0);
+        expect(await _waitForExit(child), 0);
       } finally {
         api.clearDesktopIpc();
-        if (info.exitCode == null) child.kill();
-        await child.exitCode;
+        await _waitForExit(child);
         await platform.clearDesktopEndpoint();
+        final path = endpointPath;
+        if (Platform.isMacOS && path != null && path.startsWith('/')) {
+          expect(await FileSystemEntity.type(path, followLinks: false),
+              FileSystemEntityType.notFound);
+        }
       }
     }
   },

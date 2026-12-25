@@ -10,7 +10,7 @@
  * 它们不在 levels.4.calls 里，插件清单写不进去，避免第三方借道替桥接领任务。
  */
 
-const { error, text, oneOf } = require('./helpers');
+const { error, text, oneOf, samePluginOwner } = require('./helpers');
 const { capturePluginAuthorization } = require('../pluginTaskAuthorization');
 
 /**
@@ -82,7 +82,15 @@ function create(runtime) {
 
     'moments.result@1': (input, plugin) => {
       const body = bodyOf(input);
-      return runtime.moments.result(text(body.id, 64));
+      const id = text(body.id, 64);
+      if (plugin) {
+        const owner = capturePluginAuthorization(plugin);
+        // 插件只能查自己当前这一代授权创建的任务；不属于调用者与不存在同样报 404。
+        if (!samePluginOwner(runtime.moments.job, owner) || runtime.moments.job.id !== id) {
+          throw Object.assign(error('moments_task_not_found'), { statusCode: 404 });
+        }
+      }
+      return runtime.moments.result(id);
     },
 
     'moments.settings@1': () => {
@@ -121,6 +129,9 @@ function create(runtime) {
         accountReady(runtime),
         body.withImage === true,
         plugin ? pluginTask(plugin, 'moments.publish@1') : null,
+        // 只有宿主界面/本机管理端触发的立即发表免除自动额度；
+        // 插件是无人值守调用，不能借 manual 标志绕过每日上限或定时开关。
+        { manual: !plugin },
       );
       return code ? { ok: false, code } : { ok: true, status: 'generating', confirmed: false };
     },
@@ -132,7 +143,7 @@ function create(runtime) {
       const confirmedAccount = accountReady(runtime);
       if (id) return runtime.moments.begin(id, account, confirmedAccount);
       if (!account) return { ok: true, job: null };
-      const job = runtime.moments.claim(account, confirmedAccount)
+      const job = (body.publishOnly === true ? null : runtime.moments.claim(account, confirmedAccount))
         || (account === confirmedAccount ? runtime.momentsPublisher?.claim(account) : null);
       return { ok: true, job: job || null };
     },
@@ -145,4 +156,4 @@ function create(runtime) {
   };
 }
 
-module.exports = { create };
+module.exports = { create, accountReady };

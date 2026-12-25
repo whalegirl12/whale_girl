@@ -159,10 +159,6 @@ ThemeData buildLauncherTheme(
       backgroundColor: (tokens.dialogSurface ?? c.popupBg).withValues(alpha: 1),
       surfaceTintColor: Colors.transparent,
     ),
-    popupMenuTheme: PopupMenuThemeData(
-      color: c.popupBg.withValues(alpha: 1),
-      surfaceTintColor: Colors.transparent,
-    ),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
         color: c.popupBg.withValues(alpha: 1),

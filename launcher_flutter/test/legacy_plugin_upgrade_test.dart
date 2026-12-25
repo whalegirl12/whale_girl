@@ -204,7 +204,9 @@ void main() {
       }
       Future<void> waitFor(Finder target) async {
         for (var attempts = 0;
-            attempts < 25 && target.evaluate().isEmpty;
+            // Windows CI can keep the installed page in its refresh state for
+            // over a second; wait for the action to become enabled before tapping.
+            attempts < 100 && target.evaluate().isEmpty;
             attempts++) {
           await tester.runAsync(
               () => Future<void>.delayed(const Duration(milliseconds: 20)));
@@ -331,7 +333,7 @@ void main() {
               _candidate(candidate, {
                 ...candidate.manifest.raw,
                 'appCompatibility': [
-                  {'appEpoch': 1, 'minAppVersion': '4.0.0'},
+                  {'appEpoch': 1, 'minAppVersion': '4.1.2'},
                   {'appEpoch': 2, 'minAppVersion': '1.0.0'}
                 ]
               })

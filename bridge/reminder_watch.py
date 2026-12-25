@@ -57,6 +57,7 @@ def _owned_reminder_send(callback, args, wxid, text, *, cancelled=None, callback
             return None
         return (str(getattr(db, 'account', '') or ''), str(getattr(db, 'wxid', '') or ''))
     before_account = account()
+    outcome = (callback_kwargs or {}).get('outcome')
     with logical_operation(len(text)) as operation:
         previous_cancelled = operation.cancelled
         operation.cancelled = _combined_cancelled(previous_cancelled, cancelled)
@@ -65,7 +66,7 @@ def _owned_reminder_send(callback, args, wxid, text, *, cancelled=None, callback
         try:
             returned = callback(*args, **(callback_kwargs or {}))
         except Exception:
-            if operation.effect_started:
+            if operation.effect_started or (outcome and outcome.get('Status') not in (None, 'failed')):
                 return SendResult('uncertain', 'reminder_callback_exception', True)
             raise
         finally:
@@ -76,6 +77,12 @@ def _owned_reminder_send(callback, args, wxid, text, *, cancelled=None, callback
         # Foreign rich results are not proof from this call, even if truthy/confirmed.
         if isinstance(returned, SendResult) and returned is not operation.result:
             return SendResult('uncertain', 'reminder_foreign_result', True)
+        # 语音发送器的 True 只表示不能再补发。要有本次、本账号的确认记录才能记为完成。
+        if outcome is not None:
+            status = outcome.get('Status')
+            if status not in (None, 'failed') or returned:
+                if status != 'confirmed' or not returned or before_account != account():
+                    return SendResult('uncertain', 'reminder_audio_not_confirmed', True)
         if not observed:
             return bool(returned)  # Existing pure bool/voice injections remain compatible.
         fresh = operation.result is not before_result and not before_effect and operation.effect_started
@@ -91,16 +98,16 @@ def _owned_reminder_send(callback, args, wxid, text, *, cancelled=None, callback
         return False
 
 
-def _accepts_cancelled(callback):
-    """只给真实支持取消复核的发送器传关键字，保留旧 bool 夹具兼容。"""
+def _audio_kwargs(callback, cancelled):
+    """旧发送器只支持布尔返回；显式声明 outcome 的发送器必须核对回执。"""
     try:
         parameters = inspect.signature(callback).parameters
     except (TypeError, ValueError):
-        return False
-    if 'cancelled' in parameters:
-        return True
-    return any(parameter.kind == inspect.Parameter.VAR_KEYWORD
-               for parameter in parameters.values())
+        return {}
+    kwargs = {'outcome': {}} if 'outcome' in parameters else {}
+    if 'cancelled' in parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values()):
+        kwargs['cancelled'] = cancelled
+    return kwargs
 
 
 def _cover_delivery_args(item):
@@ -138,14 +145,14 @@ def start_reminder_watch(*, http, base, token, send_text, send_at, log,
             if item.get('delivery') == 'voice':
                 if send_voice is None:
                     raise RuntimeError('提醒语音通道未装配')
-                callback_kwargs = {'cancelled': cancel_check} if _accepts_cancelled(send_voice) else {}
+                callback_kwargs = _audio_kwargs(send_voice, cancel_check)
                 return _owned_reminder_send(send_voice, (text, name, wxid), wxid, text,
                                             cancelled=cancel_check, callback_kwargs=callback_kwargs)
             if item.get('delivery') == 'cover':
                 if send_cover is None:
                     raise RuntimeError('翻唱原音频通道未装配')
                 args = (*_cover_delivery_args(item), name, wxid)
-                callback_kwargs = {'cancelled': cancel_check} if _accepts_cancelled(send_cover) else {}
+                callback_kwargs = _audio_kwargs(send_cover, cancel_check)
                 return _owned_reminder_send(send_cover, args, wxid, text,
                                             cancelled=cancel_check, callback_kwargs=callback_kwargs)
         if item.get('delivery') == 'cover':

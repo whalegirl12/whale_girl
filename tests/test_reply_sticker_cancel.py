@@ -46,6 +46,10 @@ class ReplyStickerCancelTests(unittest.TestCase):
                      and any(isinstance(t, ast.Name) and t.id == 'first' for t in n.targets)
                      and isinstance(n.value, ast.Constant) and n.value.value is True)
         wrapper.body = [first, node]
+        if kind == 'voice':
+            outcome = next(n for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                           and any(isinstance(t, ast.Name) and t.id == 'voice_outcome' for t in n.targets))
+            wrapper.body.insert(1, outcome)
         module = ast.fix_missing_locations(ast.Module(body=[wrapper], type_ignores=[]))
         exec(compile(module, str(source), 'exec'), self.env)
         self.env['deliver']()

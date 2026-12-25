@@ -24,6 +24,10 @@ const { DEFAULT_CONFIG } = require('../src/infra/config');
 
 const VERSION = '4.0';
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /** 和运行时一样从 DEFAULT_CONFIG 起步，只覆盖要用到的段 */
 function config(extra = {}) {
   return Object.assign({}, DEFAULT_CONFIG, {
@@ -72,7 +76,7 @@ test('formatBlock：字段齐全，长成 <env> 块', () => {
   assert.match(block, /^系统：\S/m);
   assert.match(block, /^架构：.*CPU \d+ 核.*内存 \d+ GB$/m);
   assert.match(block, /^时区：\S+/m);
-  assert.match(block, new RegExp('^Node：' + process.version.replace(/\./g, '\\.') + ' · 程序版本 4\\.0$', 'm'));
+  assert.match(block, new RegExp('^Node' + escapeRegExp('：') + escapeRegExp(process.version) + ' · 程序版本 ' + escapeRegExp(VERSION) + '$', 'm'));
   // 快照里的每一段都得真的拼进去，不能出现空值
   assert.ok(block.includes(snap.osName), '缺系统名');
   assert.ok(block.includes(String(snap.cpuCores)), '缺核数');
@@ -349,6 +353,8 @@ test('bridgeLine：在线但 UIA 不可用', () => {
   assert.match(line, /桥接在线/);
   assert.match(line, /UIA 不可用/);
   assert.match(line, /ffmpeg 没找到/);
+  assert.match(line, /wxgf/);
+  assert.doesNotMatch(line, /语音|动图/);
 });
 
 test('bridgeLine：离线', () => {

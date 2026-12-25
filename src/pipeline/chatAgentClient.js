@@ -1,8 +1,11 @@
 'use strict';
 
 const { LlmError, FRIENDLY } = require('../llm/client');
+const { parseDsmlToolRequest } = require('./dsmlToolRequest');
 
 function parseTextToolRequest(text, finishReason) {
+  const dsml = parseDsmlToolRequest(text, finishReason);
+  if (dsml) return dsml;
   if (!text.startsWith('{') && !text.startsWith('```')) return null;
   const json = text.replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1').trim();
   let value;

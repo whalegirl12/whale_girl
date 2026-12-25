@@ -26,6 +26,14 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 
 const MAX_TEXT = 16000;
+const TERMINAL_STATUS = new Set(['done', 'failed', 'canceled', 'unconfirmed']);
+
+// 调用方取消或截止时间已到时必须停手：只让分发层事后判超时的话，
+// 下载完成后仍会把任务排进队列，调用方却以为没有发生副作用。
+function throwIfStopped(signal, deadline) {
+  if (signal?.aborted) throw error('capability_aborted');
+  if (Number.isFinite(deadline) && Date.now() >= deadline) throw error('capability_timeout');
+}
 
 function create(runtime) {
   return {
@@ -46,7 +54,8 @@ function create(runtime) {
           : state === 'confirmed' ? 'done'
             : state === 'cancelled' ? 'canceled'
               : ['sending', 'done', 'failed', 'canceled', 'unconfirmed'].includes(state) ? state : 'unknown';
-      const finishedAt = item?.finishedAt || ownedSticker?.at || 0;
+      // finishedAt 只在终态有值：表情任务的 at 是创建时间，不能冒充完成时间。
+      const finishedAt = TERMINAL_STATUS.has(status) ? (item?.finishedAt || ownedSticker?.finishedAt || 0) : 0;
       return { id: input.id, status, confirmed: status === 'done',
         ...(Number.isFinite(finishedAt) && finishedAt > 0 ? { finishedAt: Math.max(0, finishedAt) } : {}) };
     },
@@ -106,33 +115,48 @@ function create(runtime) {
       return { id: String(item.id ?? '').slice(0, 80), status: 'queued', confirmed: false };
     },
 
-    'message.sendImage@1': async (input, plugin) => {
+    'message.sendImage@1': async (input, plugin, { signal, deadline } = {}) => {
       if (!plugin) throw error('plugin_required');
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw error('invalid_host_capability_input');
+      throwIfStopped(signal, deadline);
       const chatId = text(input.chatId, 120).trim();
       if (!chatId) throw error('invalid_host_capability_input');
+      const displayName = text(input.name, 80) || chatId;
       const localFile = text(input.file, 400).trim();
       if (localFile) {
         const authorization = capturePluginAuthorization(plugin);
-        const item = runtime.stickerService.enqueueFile(localFile, chatId, text(input.name, 80),
+        const item = runtime.stickerService.enqueueFile(localFile, chatId, displayName,
           { ...authorization, pluginCall: 'message.sendImage@1' });
         return { id: String(item.id ?? '').slice(0, 80), status: 'queued', confirmed: false };
       }
+      throwIfStopped(signal, deadline);
+      const deadlineBound = Number.isFinite(deadline) && deadline - Date.now() < 10000;
       let image;
       try {
-        image = await remoteImage.fetchImage(input.url, { fetchImpl: runtime.fetchImpl || globalThis.fetch });
+        image = await remoteImage.fetchImage(input.url, {
+          fetchImpl: runtime.fetchImpl || globalThis.fetch,
+          signal,
+          ...(Number.isFinite(deadline) ? { timeoutMs: Math.max(1, Math.min(10000, deadline - Date.now())) } : {}),
+        });
       } catch (failure) {
+        throwIfStopped(signal, deadline);
+        if (failure?.code === 'image_download_aborted') throw error('capability_aborted');
+        if (failure?.code === 'image_timeout' && deadlineBound) throw error('capability_timeout');
         if (failure?.code) throw failure;
         throw error('image_download_failed');
       }
+      throwIfStopped(signal, deadline);
       const root = stickers.stickerDir(runtime.config, runtime.config.root);
       stickers.safeDirectory(path.join(root, '梗Wiki'));
       const cachedFile = remoteImage.saveImage(root, image);
+      throwIfStopped(signal, deadline);
       const authorization = {
         ...capturePluginAuthorization(plugin),
         pluginCall: 'message.sendImage@1',
       };
-      const item = runtime.stickerService.enqueueImage(cachedFile, text(input.name, 80) || chatId, authorization);
+      // 显示名只用于展示/搜索；定位会话必须用 canonical chatId，否则改昵称或
+      // 备注不同时桥接会找不到会话，甚至命中另一位同名联系人。
+      const item = runtime.stickerService.enqueueImage(cachedFile, displayName, authorization, chatId);
       return { id: String(item.id ?? '').slice(0, 80), status: 'queued', confirmed: false };
     },
   };

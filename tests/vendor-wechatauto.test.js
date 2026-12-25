@@ -90,13 +90,27 @@ test('dist-info 齐全：METADATA 有 Version，licenses 非空', () => {
   assert.ok(fs.existsSync(metadata), '缺少 dist-info/METADATA');
   const text = fs.readFileSync(metadata, 'utf8');
   assert.match(text, /^Name: wechatauto-replica$/m, 'METADATA 的包名不对');
-  assert.match(text, /^Version: 1\.3\.0\.10$/m, 'METADATA 的版本应是 1.3.0.10');
+  assert.match(text, /^Version: 1\.3\.0\.13$/m, 'METADATA 的版本应是 1.3.0.13');
   for (const f of ['WHEEL', 'RECORD', 'entry_points.txt', 'top_level.txt']) {
     assert.ok(fs.existsSync(path.join(distInfo, f)), '缺少 dist-info/' + f);
   }
   const licenses = path.join(distInfo, 'licenses');
   assert.ok(fs.existsSync(licenses), '缺少 dist-info/licenses');
   assert.ok(fs.readdirSync(licenses).length > 0, 'dist-info/licenses 不该是空目录');
+});
+
+test('仓库内置 Windows runtime 与 vendor 都固定在 1.3.0.13', () => {
+  const runtime = path.join(root, 'runtime');
+  const manifest = JSON.parse(fs.readFileSync(path.join(runtime, 'manifest.json'), 'utf8'));
+  const site = path.join(runtime, 'python', 'Lib', 'site-packages');
+  const installedMetadata = fs.readFileSync(path.join(site,
+    'wechatauto_replica-1.3.0.13.dist-info', 'METADATA'), 'utf8');
+  const installedSource = fs.readFileSync(path.join(site, 'wechatauto', '__init__.py'), 'utf8');
+  assert.equal(manifest.packages['wechatauto-replica'], '1.3.0.13');
+  assert.match(installedMetadata, /^Version: 1\.3\.0\.13$/m);
+  assert.match(installedSource, /^__version__ = ["']1\.3\.0\.13["']$/m);
+  assert.deepEqual(fs.readdirSync(site).filter(name => /^wechatauto_replica-.*\.dist-info$/.test(name)),
+    ['wechatauto_replica-1.3.0.13.dist-info']);
 });
 
 test('vendored wechatauto 提供桥接复用的拍一拍接口', () => {
@@ -114,19 +128,25 @@ test('vendored wechatauto 提供桥接复用的拍一拍接口', () => {
   assert.doesNotMatch(body, /ScreenOCR/, '拍一拍菜单应走原生 UIA，不应退回 OCR');
 });
 
-test('vendored moment.py 保持上游原样，朋友圈补丁只在 bridge/moment_compat.py', () => {
+test('Wechatauto 1.3.0.13 原生提供朋友圈修复，桥接不覆盖上游实现', () => {
   const vendorMoment = fs.readFileSync(path.join(pkg, 'moment.py'), 'utf8');
-  assert.doesNotMatch(vendorMoment, /if publisher and f\.get\('nickname'\) != publisher:/, 'vendor 里不该有发布者+关键词补丁');
-  assert.doesNotMatch(vendorMoment, /tid if tid is not None else fallback_user/, 'vendor 里不该有 tid 补丁');
-  assert.doesNotMatch(vendorMoment, /target_names = \[_lang\(MOMENTS, '取消'\)\] if cancel else/, 'vendor 里不该有取消赞补丁');
+  assert.match(vendorMoment, /publisher_matches\s*=\s*not publisher/, '上游需按发布者联合筛选');
+  assert.match(vendorMoment, /keyword_matches\s*=\s*not keyword/, '上游需按关键词联合筛选');
+  assert.match(vendorMoment, /parse_feed\(r\["content"\], r\["user_name"\], tid=r\["tid"\]\)/,
+    '数据库查询需将真实 tid 传入解析器');
+  assert.match(vendorMoment, /def _like_open_status\(/, '上游需提供带状态的安全取消点赞路径');
+  assert.match(vendorMoment, /allow_toggle: Optional\[bool\] = None/, '上游需显式控制切换按钮兜底');
 
   const compat = fs.readFileSync(path.join(root, 'bridge', 'moment_compat.py'), 'utf8');
-  assert.match(compat, /if publisher and f\.get\('nickname'\) != publisher:/, '兼容层要保留发布者+关键词匹配');
-  assert.match(compat, /if keyword and keyword not in \(f\.get\('text'\) or ''\):/, '兼容层要保留关键词匹配');
-  assert.match(compat, /_find_button\(\[_lang\(MOMENTS, '取消'\)\]\)/, '兼容层要保留取消赞不回退');
-  assert.match(compat, /parse_feed\(r\['content'\], r\['user_name'\], r\['tid'\]\)/, '兼容层要用数据库 tid');
+  assert.doesNotMatch(compat, /Moment\._target_idx\s*=|Moment\._matches\s*=|MomentActionMenu\.like\s*=|MomentDB\.parse_feed\s*=/,
+    '兼容层不应覆盖上游修复和新 API');
   assert.match(compat, /_invoke_action_menu/, '兼容层要接管右键兜底入口');
   assert.match(compat, /_whale_no_right_click/, '兼容层要明确关闭右键单元格兜底');
+
+  const params = fs.readFileSync(path.join(pkg, 'param.py'), 'utf8');
+  assert.match(params, /ENABLE_HOT_ACTIVATE:\s*bool\s*=\s*True/, '热激活开关默认应保持兼容');
+  assert.match(params, /MOMENT_UNLIKE_TOGGLE_FALLBACK:\s*bool\s*=\s*False/,
+    '取消点赞应默认关闭不确定状态下的切换按钮兜底');
 });
 
 test('requirements.txt 不再要求 wechatauto-replica（改由 vendor 提供）', () => {
@@ -215,7 +235,7 @@ $LASTEXITCODE = 0
   assert.equal(fs.existsSync(path.join(oldPackage, 'obsolete.py')), false, '旧源码文件不该留在 runtime');
   assert.equal(fs.existsSync(unrelated), true, '其他依赖不应受影响');
   assert.deepEqual(fs.readdirSync(sitePackages).filter(name => /^wechatauto_replica-.*\.dist-info$/.test(name)),
-    ['wechatauto_replica-1.3.0.10.dist-info']);
+    ['wechatauto_replica-1.3.0.13.dist-info']);
   assert.equal(fs.readFileSync(path.join(oldPackage, '__init__.py'), 'utf8'),
     fs.readFileSync(path.join(pkg, '__init__.py'), 'utf8'));
   assert.equal(fs.existsSync(path.join(oldPackage, 'dist-info')), false, '元数据只放 site-packages 顶层');

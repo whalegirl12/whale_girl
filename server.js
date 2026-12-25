@@ -82,21 +82,101 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
   let lockReleased = false;
   const releaseLock = () => {
     if (lockReleased) return;
+    const result = lock.releaseSync();
+    if (!result || !['deleted', 'absent'].includes(result.status)) {
+      const error = new Error('data lock release failed: ' + (result?.status || 'unknown'));
+      error.code = result?.status || 'data_lock_release_unknown';
+      if (result?.error) error.cause = result.error;
+      throw error;
+    }
     lockReleased = true;
-    lock.releaseSync();
     process.removeListener('exit', onExit);
   };
   function onExit() { lock.releaseSync(); }
   process.once('exit', onExit);
 
   let runtime;
+  let server = null;
+  let rawServerClose = null;
+  let closePromise = null;
+  const resourceDisposers = [];
+  const registerResource = (name, dispose) => resourceDisposers.push({ name, dispose });
+  const resourceFailure = (name, cause) => {
+    const error = new Error(`resource teardown failed: ${name}`, { cause });
+    error.resource = name;
+    return error;
+  };
+  const teardown = () => {
+    if (closePromise) return closePromise;
+    closePromise = (async () => {
+      const errors = [];
+      const earlyDrains = resourceDisposers.filter(resource => resource.name === 'capabilities' || resource.name === 'scheduler');
+      // 插件生命周期 stop 只能经仍开放的分发器投递。先同步发出 app.stop@1（invoke 在首个 await 前已占名额），
+      // 再关闭准入并排空，否则 capabilities 先 close 会让停机通知全部被 capability_shutdown 拒绝。
+      let lifecycleStop;
+      if (runtime?.pluginLifecycle && typeof runtime.pluginLifecycle.stop === 'function') {
+        try { lifecycleStop = Promise.resolve(runtime.pluginLifecycle.stop()); }
+        catch (err) { lifecycleStop = Promise.reject(err); }
+      } else {
+        lifecycleStop = Promise.resolve();
+      }
+      // Invoke admission/scheduler shutdown synchronously before closing HTTP so
+      // existing requests cannot enter new host work during the network drain.
+      // closeAndDrain 只关新准入，已发出的 app.stop@1 会被等完（见下方 lifecycleStop）。
+      const drainResultsPromise = Promise.allSettled(earlyDrains.map(resource => {
+        try { return Promise.resolve(resource.dispose()); }
+        catch (err) { return Promise.reject(err); }
+      }));
+      // Stop accepting/serving HTTP before releasing runtime resources. The raw
+      // method is captured once so the public adapter cannot recurse here.
+      if (server && rawServerClose && server.listening) {
+        try { server.closeIdleConnections?.(); } catch (err) { errors.push(err); }
+        const forceConnections = setTimeout(() => {
+          try { server.closeAllConnections?.(); } catch { /* teardown continues */ }
+        }, 300);
+        forceConnections.unref?.();
+        try {
+          await new Promise((resolve, reject) => rawServerClose(err => err ? reject(err) : resolve()));
+        } catch (err) { errors.push(err); }
+        clearTimeout(forceConnections);
+      }
+      const drained = new Set(earlyDrains);
+      const lifecycleResult = await lifecycleStop.then(
+        () => ({ status: 'fulfilled' }),
+        reason => ({ status: 'rejected', reason }),
+      );
+      if (lifecycleResult.status === 'rejected') errors.push(resourceFailure('pluginLifecycle', lifecycleResult.reason));
+      const drainResults = await drainResultsPromise;
+      drainResults.forEach((result, index) => {
+        if (result.status === 'rejected') errors.push(resourceFailure(earlyDrains[index].name, result.reason));
+      });
+      const remaining = [...resourceDisposers].reverse().filter(resource => !drained.has(resource));
+      for (const resource of remaining) {
+        try {
+          if (resource.name === 'store' && runtime?.store) await runtime.store.shutdown();
+          else if (resource.name === 'moments' && runtime?.moments) await runtime.moments.close();
+          else await resource.dispose();
+        } catch (err) { errors.push(resourceFailure(resource.name, err)); }
+      }
+      try { releaseLock(); } catch (err) { errors.push(err); }
+      if (errors.length) {
+        const error = new AggregateError(errors, 'server teardown incomplete');
+        try { runtime?.logger?.error?.('关闭过程中有资源失败：' + describeError(error)); } catch { /* logger may already be closed */ }
+        throw error;
+      }
+    })();
+    return closePromise;
+  };
   try {
-    runtime = createRuntime({ root, env });
+    runtime = createRuntime({ root, env, onResource: registerResource });
   } catch (err) {
-    releaseLock();
+    try { await teardown(); } catch (closeErr) {
+      throw new AggregateError([err, closeErr], 'startup failed and teardown was incomplete', { cause: err });
+    }
     throw err;
   }
   const { config, logger } = runtime;
+  try {
   // config.json 解析不了时 loadConfig 只能退回默认值。这里必须大声说出来：
   // 否则用户看到的是「配置全变默认了」，而日志里一条解释都没有，
   // 同时设置接口会拒绝保存（见 configPatch），体感就是「怎么改都存不进去」。
@@ -107,13 +187,14 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
     );
   }
   const handler = createHandler(runtime);
-  const server = http.createServer((req, res) => {
+  server = http.createServer((req, res) => {
     if (session) {
       res.setHeader('Connection', 'close');
       if (!localIpc.authorize(req, session)) return json(res, 403, { ok: false, error: '本地会话无效' });
     }
     handler(req, res);
   });
+  rawServerClose = server.close.bind(server);
   server.keepAliveTimeout = 5000;
 
   // 注意：port = 0 是「让系统分配随机端口」，不能被 || 吞掉
@@ -133,15 +214,14 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
     await once(server, 'listening');
   };
   const portFile = path.join(config.paths.dataDir, 'server-port.txt');
-  try {
-    if (session) {
+  if (session) {
       if (config.server.allowRemote) throw new Error('启用远程访问时请使用 HTTP 模式');
       // 只在持有数据锁时清除上一次异常结束遗留的地址。
       try { fs.unlinkSync(portFile); } catch (error) { if (error.code !== 'ENOENT') throw error; }
       server.listen(session.path);
       await once(server, 'listening');
       localIpc.restrictSession(session, root);
-    } else {
+  } else {
       await listen(listenPort).catch(async err => {
         // 仅桌面自管的本机服务允许回退。复用当前数据锁和服务，避免探测空闲端口的竞争窗口。
         if (!desktopFallback || port != null || !listenPort || listenHost !== '127.0.0.1'
@@ -150,17 +230,6 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
         logger.warn(startupError(err) + '。本次由系统分配本机端口，配置保持不变。');
         await listen(0);
       });
-    }
-  } catch (err) {
-    if (server.listening) server.close();
-    // listen 失败时服务从未对外可用；先关掉 runtime/store，再释放所有权。
-    try { await runtime.plugins.stop(); } catch { /* 失败也要继续清理 */ }
-    try { runtime.stopConfigWatch?.(); } catch { /* 失败也要继续清理 */ }
-    try { runtime.loopProbe?.stop(); } catch { /* 失败也要继续清理 */ }
-    try { runtime.store.close(); } catch { /* 失败也要继续清理 */ }
-    try { logger.close(); } catch { /* 失败也要继续清理 */ }
-    releaseLock();
-    throw err;
   }
   const actualPort = session ? null : server.address().port;
   runtime.listenPort = actualPort;
@@ -175,7 +244,7 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
   }
   // 授权轮询同时更新定时项，避免停用或重签后沿用旧任务。
   // 插件运行中启用/更新后的 app.start@1 也在这同一个 reconcile 回调里补发，不另开定时器。
-  runtime.plugins.start(() => {
+  const pluginStart = runtime.plugins.start(() => {
     try { runtime.pluginLifecycle?.sync(); } catch (err) {
       logger.warn('插件生命周期通知失败（不影响收发）：' + describeError(err));
     }
@@ -183,6 +252,8 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
       logger.warn('插件定时任务登记失败（不影响收发）：' + describeError(err));
     }
   });
+  if (pluginStart && (typeof pluginStart === 'object' || typeof pluginStart === 'function')
+      && typeof pluginStart.then === 'function') await pluginStart;
   // 探针：listen 成功 = 内核第一次能被连上。这条数字直接对应「启动器 10 秒超时 / 积极拒绝」
   probe.emit(logger, 'info',
     `listen 就绪 ${session ? '本地 IPC' : '端口=' + actualPort} 启动到 listen=${probe.ms(probe.now() - probeBootAt)}ms`);
@@ -208,46 +279,29 @@ async function startServer({ root = projectRoot(), env = process.env, port, host
 
   const url = session ? null : `http://${listenHost === '0.0.0.0' ? '127.0.0.1' : listenHost}:${actualPort}`;
 
-  let closed = false;
-  const close = async () => {
-    if (closed) return;
-    closed = true;
-    // 先关宿主准入：排队中的能力调用立即收到 capability_shutdown；运行中的 handler 允许收尾。
-    try { runtime.capabilities?.close?.(); } catch (err) {
-      logger.warn('关闭宿主准入失败（继续清理）：' + describeError(err));
-    }
-    await runtime.plugins.stop();
-    // SSE / keep-alive 连接会让 server.close() 一直等，先强制断开空闲连接
-    try { if (server.closeIdleConnections) server.closeIdleConnections(); } catch { /* ignore */ }
-    setTimeout(() => {
-      try { if (server.closeAllConnections) server.closeAllConnections(); } catch { /* ignore */ }
-    }, 300).unref?.();
-    await new Promise((resolve) => server.close(resolve));
-    runtime.loopProbe?.stop();   // 探针：关服务时把事件循环峰值吐出来
-    logger.close();
-    releaseLock();
-  };
   server.on('close', () => {
     try {
       if (!session && fs.readFileSync(portFile, 'utf8') === String(actualPort)) fs.unlinkSync(portFile);
     } catch (err) {
       if (err.code !== 'ENOENT') logger.warn('清理实际端口失败：' + describeError(err));
     }
-    // 外部直接 server.close() 时也要让排队中的能力调用离队；close() 里已经关过，这里幂等。
-    try { runtime.capabilities?.close?.(); } catch { /* 关闭是尽力而为 */ }
-    runtime.capabilities?.stopTasks(runtime.scheduler);
-    void runtime.plugins.stop();
-    runtime.scheduler?.stopAll();
-    runtime.moments?.stopAutoRead();
-    runtime.stickerService?.stop();
-    runtime.diary?.stop();
-    runtime.stopConfigWatch?.();
-    runtime.store.close();
-    // 所有权不在 'close' 事件里释放：事件回调里的 plugins.stop() 还是异步的，
-    // 真正的 close() 在 await 完 plugins/store/HTTP teardown 后才释放。
   });
-
+  const close = () => teardown();
+  // Keep the Node callback shape while routing external close calls through the
+  // same shared teardown transaction. Internal HTTP shutdown uses rawServerClose.
+  server.close = (callback) => {
+    const completion = teardown();
+    if (typeof callback === 'function') completion.then(() => callback(), callback);
+    else completion.catch(err => { try { runtime.logger.error('server.close 关闭失败：' + describeError(err)); } catch { /* closed logger */ } });
+    return server;
+  };
   return { server, runtime, port: actualPort, host: listenHost, url, close };
+  } catch (err) {
+    try { await teardown(); } catch (closeErr) {
+      throw new AggregateError([err, closeErr], 'startup failed and teardown was incomplete', { cause: err });
+    }
+    throw err;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -401,8 +455,13 @@ async function main() {
       console.error('记忆保存或备份未完成，内核将随父进程或系统信号退出。');
     }
     console.log('\n🌊 鲸鲸要潜回深海了…');
-    await instance.close();
-    process.exit(0);
+    let exitCode = 0;
+    try { await instance.close(); }
+    catch (err) {
+      exitCode = 1;
+      try { instance.runtime.logger.error('服务关闭未完整：' + describeError(err)); } catch { /* logger may already be closed */ }
+    }
+    process.exit(exitCode);
   };
   // 启动器通过专属标准输入管道请求正常退出，无需暴露 HTTP 控制接口。
   if (process.env.WHALE_CONTROL_STDIN === '1') {

@@ -35,7 +35,7 @@ function toBool(v) {
 }
 
 /** 从网关发来的任意 JSON 里提取统一消息 */
-function normalizeInbound(payload, platform) {
+function normalizeInbound(payload, platform, { local = false } = {}) {
   const root = payload && typeof payload === 'object' ? payload : {};
   const body = root.data && typeof root.data === 'object' && !Array.isArray(root.data) ? { ...root, ...root.data } : root;
   const rawChatId = firstDefined(body, ['chat_id', 'chatId', 'room_id', 'roomId', 'conversation_id', 'group_id', 'from_chat_id', 'session_id']);
@@ -51,6 +51,7 @@ function normalizeInbound(payload, platform) {
   const mentions = firstDefined(body, ['mentioned_names', 'mentionedNames', 'mention_names', 'mentions']);
   const selfNames = firstDefined(body, ['self_names', 'selfNames', 'bot_names', 'botNames']);
   const noReply = toBool(firstDefined(body, ['no_reply', 'noReply']));
+  const declaredSource = String(firstDefined(body, ['content_source', 'contentSource']) || '');
   // 拍一拍事件：桥接把微信的系统提示转成一条带 pat 标记的入站消息。
   const pat = toBool(firstDefined(body, ['pat', 'pat_event', 'patEvent']));
 
@@ -61,10 +62,13 @@ function normalizeInbound(payload, platform) {
     senderId: String(firstDefined(body, ['sender_id', 'user_id', 'userId', 'sender', 'from', 'wxid', 'author_id']) ?? 'unknown'),
     senderName: String(firstDefined(body, ['nickname', 'sender_name', 'senderName', 'user_name', 'userName', 'name', 'display_name', 'from_name']) ?? '群友'),
     text: typeof text === 'string' ? text : JSON.stringify(text),
+    // 只有本机微信桥接能把原始消息类型传入此标记；远程 webhook 不能声明命令来源。
+    contentSource: local && declaredSource === 'text' && !pat && !replyToBot && !replyToName && !replyToUserId ? 'text' : '',
     atMe,
     ...(platform === 'wechat' && isGroup && typeof body.quote_reply_text === 'string'
       ? { quoteReplyText: body.quote_reply_text.slice(0, 2000) } : {}),
     replyToBot,
+    ...(isGroup && typeof body.reply_body === 'string' ? { replyBody: body.reply_body } : {}),
     replyToName: String(replyToName || ''),
     replyToUserId: String(replyToUserId || ''),
     mentionedNames: Array.isArray(mentions) ? mentions : [],
@@ -221,7 +225,7 @@ class Gateway {
   }
 
   async handleInbound(payload, { local = false } = {}) {
-    const msg = normalizeInbound(payload, this.platform);
+    const msg = normalizeInbound(payload, this.platform, { local });
     if (local) {
       // 桥接来取消息也算一次心跳（它一定是活着的）
       this.bridge.lastSeen = Date.now();
@@ -284,7 +288,7 @@ class Gateway {
     // 发言范围统一只问一次共享规则，传整条 msg（会话标题在重启后可能只存在 session.title）。
     // 拍一拍也要过这一关：被拒时把已经占掉的回拍额度当场还回去，别等 30 秒超时。
     if (wantsPat || result.action === 'reply') {
-      const reason = sendDenial(this.bot.config, msg);
+      const reason = sendDenial(this.bot.config, msg, this.bot.contacts || null);
       if (reason) {
         if (wantsPat && patId && typeof this.bot.settlePat === 'function') {
           try { this.bot.settlePat(patId, false, 'send_denied'); } catch { /* 落账失败不影响忽略 */ }
@@ -467,6 +471,9 @@ class Gateway {
         inboxMetrics: online ? (this.bridge.inboxMetrics || {}) : {},
       },
       ...this.stats,
+      // 启动器只读嵌套 stats（launcher_api.dart 的 gateway['stats'][key]），而内核原有
+      // 平铺字段（received/replied/sent/failed...）还有其他消费方；两份都给，值是本次快照的副本。
+      stats: { ...this.stats },
     };
   }
 }

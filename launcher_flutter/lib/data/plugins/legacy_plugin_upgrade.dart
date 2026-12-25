@@ -40,31 +40,8 @@ final _secretField = RegExp(
 bool _validLegacyId(String id) =>
     _legacyId.hasMatch(id) && !_deviceName.hasMatch(id);
 
-bool _matchesHost(PluginManifest manifest, String version, int epoch) {
-  if (!_legacyVersion.hasMatch(version)) return false;
-  bool matches(Object? range) {
-    if (range is! Map || range['appEpoch'] != epoch) return false;
-    final min = range['minAppVersion'];
-    final max = range['maxAppVersion'];
-    return min is String &&
-        _legacyVersion.hasMatch(min) &&
-        _compareNumericVersions(version, min) >= 0 &&
-        (max == null ||
-            max is String &&
-                _legacyVersion.hasMatch(max) &&
-                _compareNumericVersions(version, max) <= 0);
-  }
-
-  final raw = manifest.raw;
-  return raw.containsKey('appCompatibility')
-      ? raw['appCompatibility'] is List &&
-          (raw['appCompatibility'] as List).any(matches)
-      : matches({
-          'appEpoch': raw['appEpoch'] ?? 1,
-          'minAppVersion': manifest.minAppVersion,
-          'maxAppVersion': raw['maxAppVersion'],
-        });
-}
+bool _matchesHost(PluginManifest manifest, String version, int epoch) =>
+    manifest.hostCompatibilityError(version, appEpoch: epoch) == null;
 
 String _legacyDigest(List<int> bytes) => sha256.convert(bytes).toString();
 FileSystemEntityType _diskType(String path) =>
@@ -240,7 +217,7 @@ extension LegacyPluginMigration on PluginMarketService {
     if (legacyUpgradeCandidate(old, [entry], hostVersion) == null) {
       throw const PluginMarketException('没有同作者、适用当前鲸鲸的新协议包。');
     }
-    final bundle = await downloadPackage(entry);
+    final bundle = await downloadPackage(entry, hostVersion: hostVersion);
     if (!PluginMarketService._sameListing(entry.manifest, bundle.manifest) ||
         entry.manifestSha256 != bundle.manifestSha256) {
       throw const PluginMarketException('插件包清单与市场目录不一致。');

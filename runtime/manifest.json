@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "builtAt": "2026-12-20T14:49:54+08:00",
+  "node": {
+    "version": "v24.24.0",
+    "sha256": "48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e"
+  },
+  "python": {
+    "version": "3.12.10",
+    "tag": "312",
+    "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+    "sha256": "4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a"
+  },
+  "ffmpeg": {
+    "version": "9.1",
+    "sourceSha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
+    "sha256": "78e3d828674012c84478cf8955183c1821a2b9fcbb3326c097488cc13e56ff24",
+    "path": "runtime/ffmpeg/bin/ffmpeg.exe"
+  },
+  "packages": {
+    "certifi": "2026.11.20",
+    "cffi": "2.1.1",
+    "charset-normalizer": "3.5.3",
+    "colorama": "0.4.6",
+    "comtypes": "1.4.17",
+    "cryptography": "50.0.2",
+    "idna": "3.20",
+    "MouseInfo": "0.1.3",
+    "numpy": "2.5.5",
+    "pillow": "13.0.0",
+    "psutil": "7.2.2",
+    "PyAutoGUI": "0.9.54",
+    "pycparser": "3.12",
+    "PyGetWindow": "0.0.9",
+    "PyMsgBox": "2.0.1",
+    "pyperclip": "1.11.0",
+    "PyRect": "0.2.0",
+    "PyScreeze": "1.0.1",
+    "pytweening": "1.2.0",
+    "pywin32": "312",
+    "requests": "2.34.2",
+    "silk-python": "0.2.9",
+    "typing_extensions": "4.15.0",
+    "uiautomation": "2.0.29",
+    "urllib3": "2.8.0",
+    "wechatauto-replica": "1.3.0.13",
+    "winrt-runtime": "3.2.1",
+    "winrt-Windows.Devices.Enumeration": "3.2.1",
+    "winrt-Windows.Foundation": "3.2.1",
+    "winrt-Windows.Foundation.Collections": "3.2.1",
+    "winrt-Windows.Graphics.Imaging": "3.2.1",
+    "winrt-Windows.Media.Devices": "3.2.1",
+    "winrt-Windows.Media.Ocr": "3.2.1",
+    "winrt-Windows.Media.Playback": "3.2.1",
+    "winrt-Windows.Storage": "3.2.1",
+    "winrt-Windows.Storage.Streams": "3.2.1",
+    "zstandard": "0.25.0"
+  },
+  "compat": {
+    "cv2": "979c78157d9b0dae5a27db102cc086be76426309d53e12f7b0927ddc58be2a42"
+  },
+  "sizes": {
+    "pythonMB": 104.6,
+    "wheelhouseMB": 89.4
+  },
+  "pruning": {
+    "profile": 1,
+    "scriptSha256": "715cd6926f6e20ac954d00f7a6fbcd1e4406c53f03224520324cbca0abe196e0"
+  }
+}

@@ -215,6 +215,21 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(self.send(), {'status': 'confirmed', 'error': ''})
         self.assertEqual(self.keys, [0x56, 0x0D])
 
+    def test_background_image_uses_picker_and_single_click_with_db_receipt(self):
+        import bg_media
+        sender = SimpleNamespace(hwnd=100)
+        def choose(driver, path, verify):
+            verify()
+            self.desktop.input_value = '\ufffc'
+        with patch.object(bg_media, 'check_window'), \
+                patch.object(bg_media.bg, 'read_ui', return_value=dict(edit=self.control, value='')), \
+                patch.object(bg_media, 'choose_image', side_effect=choose), \
+                patch.object(bg_media, 'submit_image', side_effect=lambda *_: self.on_enter()) as submit:
+            self.assertEqual(self.send(sender=sender)['status'], 'confirmed')
+            submit.assert_called_once_with(sender, 'Peer')
+        self.gui.copy_files_to_clipboard.assert_not_called()
+        self.assertEqual(self.keys, [])
+
     def test_slow_attachment_materializes_after_half_a_second(self):
         elapsed = 0.0
         self.on_paste = lambda: setattr(self.desktop, 'input_value', '')

@@ -59,6 +59,7 @@ class MomentsOCR:
 
         # 失败交给发表流程显示具体错误，不能伪装成菜单没有文字。
         try:
-            return asyncio.run(asyncio.wait_for(run(), timeout=8))
+            # 冷启动首次调 OCR 引擎可能要十几秒；8 秒会把正常结果也判成失败。
+            return asyncio.run(asyncio.wait_for(run(), timeout=20))
         except Exception as exc:
             raise MomentsOCRError('Moments OCR failed') from exc

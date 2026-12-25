@@ -50,11 +50,15 @@ function matchesSchema(value, schemaNameOrObject, depth = 0) {
     if (schema.items && value.some(item => !matchesSchema(item, schema.items, depth + 1))) return false;
   }
   if (isObject(value)) {
-    if (schema.required && schema.required.some(key => !Object.hasOwn(value, key))) return false;
+    // JSON 没有 undefined；宿主内部转发路由 body 时可选字段常以 undefined 出现，
+    // 这与“缺省”同义，不能因此把合法的可选字段调用判成非法输入。
+    if (schema.required && schema.required.some(key => !Object.hasOwn(value, key) || value[key] === undefined)) return false;
     const props = schema.properties || {};
+    // 未知字段即使值为 undefined 也算额外属性：{已声明字段, typo: undefined} 仍是拼错字段，
+    // 不能因为值没定义就放行；只有「已声明的可选字段值为 undefined」才等同缺省。
     if (schema.additionalProperties === false && Object.keys(value).some(key => !Object.hasOwn(props, key))) return false;
     for (const [key, child] of Object.entries(props)) {
-      if (Object.hasOwn(value, key) && !matchesSchema(value[key], child, depth + 1)) return false;
+      if (Object.hasOwn(value, key) && value[key] !== undefined && !matchesSchema(value[key], child, depth + 1)) return false;
     }
   }
   return true;

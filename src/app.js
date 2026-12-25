@@ -28,12 +28,15 @@ const stickersAdapter = require('./adapters/stickers');
 const probe = require('./infra/probe');
 const { Scheduler } = require('./infra/scheduler');
 const { ContactsCache } = require('./services/contacts');
+const { MomentComments } = require('./services/momentComments');
+const { accountReady } = require('./services/features/moments');
 const { MomentsService } = require('./services/moments');
 const { MomentsPublisher } = require('./services/momentsPublisher');
+const { MomentAutoComment } = require('./services/momentAutoComment');
 const { ReminderService } = require('./services/reminderService');
 const { DiaryService } = require('./services/diary');
 const { DigestService } = require('./services/digest');
-const locationProbe = require('./services/location');
+const { createLocationService } = require('./services/location');
 const { PluginHost } = require('./services/pluginHost');
 const { PluginRelayManager } = require('./services/pluginRelayManager');
 const { createFeatureCapabilities } = require('./services/features');
@@ -53,7 +56,10 @@ function submittedForDispatch(result) {
     && (outbound.dryRun !== true || outbound.local === true));
 }
 
-function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env, loggerLevel } = {}) {
+function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env, loggerLevel, onResource } = {}) {
+  const registerResource = (name, dispose) => {
+    if (typeof onResource === 'function') onResource(name, dispose);
+  };
   const probeT0 = probe.now();   // 探针：createRuntime 整体耗时（listen 之前的关键路径）
   const runtimePaths = resolveRuntimePaths(root, env);
   // 恢复中断事务必须早于配置读取和 Store 建目录；失败沿用构造失败语义，不能带着替代空树继续启动。
@@ -74,9 +80,11 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
     fileLevel: (config.log && config.log.fileLevel) || 'debug',
     file: logFile,
   });
+  registerResource('logger', () => logger.close?.());
   // 探针：事件循环延迟采样必须从 createRuntime 就开始 —— 同步迁移就堵在这里，
   // 放到 listen 之后再开会永远看不到那 10 秒。默认关，WHALE_PROBE_LOOP=1 才启动。
   const loopProbe = probe.startEventLoopProbe(logger);
+  registerResource('loopProbe', () => loopProbe?.stop?.());
   // 配置体检：非法值以前会被各处的 `Number(x) || 默认` 静默吃掉，
   // 用户在启动器或 config.json 里填错了也看不出来。这里启动时报一次，不阻断运行。
   try {
@@ -99,6 +107,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
     formatVersionEnforced: features.isOn(config, 'memoryV2'),
     logger: child('memory'),
   });
+  registerResource('store', () => store.close?.());
   // 启动时先「忘」一遍：太久没被想起、又不重要的记忆沉到归档，别一直占着检索位
   try {
     const swept = store.sweep();
@@ -144,6 +153,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   // 进程内定时任务统一入口：日记 tick、记忆快照、朋友圈定时读取共用，
   // 关服务只需要 stopAll；请求超时/桥接轮询不归它管。
   runtime.scheduler = new Scheduler({ logger: child('scheduler') });
+  registerResource('scheduler', () => runtime.scheduler.stopAllAndDrain());
 
   // 长时间挂着也要有断点：每 30 分钟留一份（启动那份可能已经是几十小时前了）
   try {
@@ -166,6 +176,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
     // 而能力分发是异步的；套上去会在启动早期拿不到实现，反而丢日记。
     enqueue: (item) => runtime.reminders.enqueueNow(item),
   });
+  registerResource('diary', () => runtime.diary.stop?.());
   runtime.diary.start();
   // 消息汇总：用户在启动器点「生成」时才跑，不占后台定时器，也不自动烧 token。
   runtime.digest = new DigestService(config, {
@@ -183,13 +194,15 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
     raw: Boolean(config.log && config.log.traceRaw !== false),
   });
   runtime.trace = trace;
-  runtime.bot = new Bot({ config, store, llm: runtime.llm, logger: child('pipeline'), trace, version: VERSION });
+  runtime.locationProbe = createLocationService();
+  runtime.bot = new Bot({ config, store, llm: runtime.llm, logger: child('pipeline'), trace, locationProbe: runtime.locationProbe, version: VERSION });
   // 主人问起日记时，聊天模型通过 [[diary:日期]] 标记读取；不给它直接塞全文。
   runtime.bot.diary = runtime.diary;
   // 本机所在地：后台探一次（Windows 定位服务优先，挂 VPN 也准），之后定期刷新。
   // 只放在内存里，给 <env> 块用；关掉 features.envContext 或 env.autoDetect=false 就完全不动。
   try {
-    runtime.stopLocationProbe = locationProbe.startAutoProbe(config, { logger: child('env') });
+    runtime.stopLocationProbe = runtime.locationProbe.startAutoProbe(config, { logger: child('env') });
+    registerResource('locationProbe', () => runtime.stopLocationProbe?.());
   } catch (err) {
     logger.warn('所在地探测没起来（不影响聊天）：' + describeError(err));
   }
@@ -197,6 +210,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   // store 用来记动作账：发了哪张、桥接确认没确认，下一轮提示词才看得见
   stickersAdapter.setProbeLogger(child('sticker'));   // 探针：让适配层也往同一份日志写
   runtime.stickerService = new StickerService(config, { store, logger: child('sticker') });
+  registerResource('stickerService', () => runtime.stickerService.stop?.());
   runtime.bot.stickerService = runtime.stickerService;
   // 联系人缓存：桥接推上来的 wxid 清单，给启动器选择器和 care 白名单用
   runtime.contacts = new ContactsCache(config, { logger: child('contacts') });
@@ -207,10 +221,25 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
     config,
     scheduler: runtime.scheduler,
   });
+  registerResource('moments', () => runtime.moments.close?.());
   runtime.bot.moments = runtime.moments;
   // 聊天工具要查通讯录：和 diary/moments 一样挂到 bot 上，工具只读这份缓存。
   runtime.bot.contacts = runtime.contacts;
+  // 日记挑选主人私聊时也用同一份联系人缓存做三号合一，避免配了微信号/昵称就认不出主人。
+  runtime.diary.contacts = runtime.contacts;
   runtime.moments.startAutoRead();
+  runtime.momentComments = new MomentComments({
+    dir: runtime.moments.dir, account: () => accountReady(runtime),
+    transport: (...args) => runtime.moments.commentTask(...args), config, llm: runtime.llm,
+  });
+  runtime.scheduler.every('moments.comments', 30000, () => runtime.momentComments.tick());
+  // 主动评论好友动态：挂在读取完成之后，和自动点赞共用桥接的单任务槽。
+  runtime.momentAutoComment = new MomentAutoComment({
+    config, llm: runtime.llm, moments: runtime.moments, contacts: runtime.contacts,
+    logger: child('moments'), account: () => accountReady(runtime),
+  });
+  registerResource('momentAutoComment', () => runtime.momentAutoComment.stop());
+  runtime.moments.onReadComplete = (job) => runtime.momentAutoComment.onRead(job);
   runtime.momentsPublisher = new MomentsPublisher({
     config, store, llm: runtime.llm, logger: child('moments'),
   });
@@ -254,6 +283,8 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   }
   runtime.plugins = runtime.bot.plugins;
   runtime.capabilities = runtime.bot.capabilities;
+  registerResource('plugins', () => runtime.plugins.stop());
+  registerResource('capabilities', () => runtime.capabilities.closeAndDrain());
   // 所有功能能力都登记到同一个 dispatcher：宿主内部调用与插件 host.call 走同一条口子。
   // 少登记一项就会让对应路由/插件在运行时报 host_capability_unknown，所以这里不做静默跳过。
   for (const [name, handler] of Object.entries(createFeatureCapabilities(runtime))) {
@@ -268,7 +299,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
         logger: child('capabilities'),
       });
       runtime.capabilities.attachDurableStore(durableStore);
-      runtime.durableStore = durableStore;
+      // 持久任务是预留 API：目前没有内置生产者，重放统计通常为 0（见 docs/统一调度规范.md）。
       setImmediate(() => {
         Promise.resolve(runtime.capabilities.replayDurable())
           .then((summary) => {
@@ -286,6 +317,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   // 插件 Worker 只能经 host.call 回到宿主；宿主按 registry 校验声明、作用域和启用状态。
   runtime.plugins.hostCall = (name, input, flow, options) => runtime.pluginHost.call(name, input, flow, options);
   runtime.relayManager = new PluginRelayManager(runtime);
+  registerResource('relayManager', () => runtime.relayManager.stopAll());
 
   // 全聊天接管前先把宿主安全闸跑完：管理员魔咒、禁言/白名单、重复消息都留在宿主手里。
   // 这些情况不走插件，直接回退内置流程，避免替换者绕过身份与发送保护。
@@ -294,7 +326,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   const chatPreflight = (input, msg, key, receipt) => {
     if (runtime.bot.isAdminSpellMessage?.(msg)) return { allowed: false, fallbackBuiltin: true };
     // 身份（管理员魔咒）在入口层判断；能不能发交给共享规则，和网关/桥接同一个形状。
-    const denied = sendDenial(runtime.config, msg);
+    const denied = sendDenial(runtime.config, msg, runtime.contacts || null);
     if (denied) return { allowed: false, result: { action: 'ignore', reason: denied } };
     if (msg.msgId) {
       if (store.isDuplicate(key, msg.msgId)) {
@@ -496,8 +528,13 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   runtime.plugins.stop = async (...args) => {
     // 先 await 生命周期 stop（只发一次），再真正终止 worker，保证插件在停机前收到回调。
     await stopPluginLifecycles();
-    await runtime.relayManager.stopAll().catch(() => {});
-    return stopPlugins(...args);
+    const results = await Promise.allSettled([
+      runtime.relayManager.stopAll(),
+      Promise.resolve().then(() => stopPlugins(...args)),
+    ]);
+    const failures = results.filter(result => result.status === 'rejected').map(result => result.reason);
+    if (failures.length) throw new AggregateError(failures, 'plugin shutdown incomplete');
+    return results[1].value;
   };
 
   const pluginAllowed = (item, callName) =>
@@ -507,6 +544,7 @@ function createRuntime({ root = path.resolve(__dirname, '..'), env = process.env
   runtime.moments.pluginAllowed = pluginAllowed;
   runtime.momentsPublisher.pluginAllowed = pluginAllowed;
   watchConfigFile(runtime);
+  registerResource('configWatch', () => runtime.stopConfigWatch?.());
   // 探针：createRuntime 结束 = server.js 可以 listen 的时刻，这条就是「启动被堵了多久」
   probe.emit(logger, 'info', `createRuntime 耗时=${probe.ms(probe.now() - probeT0)}ms（listen 之前）`);
   return runtime;

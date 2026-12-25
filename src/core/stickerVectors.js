@@ -496,7 +496,7 @@ function rank(items, text, { recent = [], context = '', strict = false } = {}) {
       ranked.push(hit);
     }
   }
-  if (!ranked.length && !strict && /^(?:请|麻烦)?(?:给我|帮我)?(?:发|来|甩|丢)(?:一?[个张]|点)?(?:表情包?|动图|贴纸|梗图)[吧呗嘛呀啊吗。！!？?~～]*$/.test(query.current)
+  if (!ranked.length && !strict && /^(?:请|麻烦)?(?:给我|帮我)?(?:发|来|甩|丢)(?:一?[个张]|点)?(?:表情包?|动图|贴纸|梗图)(?:试试看?|看看)?[吧呗嘛呀啊吗。！!？?~～]*$/.test(query.current)
       && !query.currentSerious && !query.hardVeto && !SERIOUS_RE.test(context)) {
     // 无指定主题的明确索图只选有含义、语气轻松的问候图。
     for (const item of source) {

@@ -712,7 +712,12 @@ class ChatStore {
   }
 
   resetAll() {
-    for (const chat of this.chats.values()) this._closeFd(chat);
+    for (const chat of this.chats.values()) {
+      // 和 deleteChat 一样先让旧对象失效：在途的 episode 关闭/摘要任务 await 回来后
+      // 看到 deleted 就不会再把会话目录、meta 或 subjects 记录写回刚清空的磁盘。
+      chat.deleted = true;
+      this._closeFd(chat);
+    }
     for (const timer of this._saveTimers.values()) clearTimeout(timer);
     this._saveTimers.clear();
     this.chats.clear();
@@ -744,29 +749,45 @@ class ChatStore {
     return moved;
   }
 
-  flush() {
+  flush({ strict = false } = {}) {
     let n = 0;
+    const errors = [];
     for (const chat of this.chats.values()) {
       const timer = this._saveTimers.get(chat.chatId);
       if (timer) { clearTimeout(timer); this._saveTimers.delete(chat.chatId); }
-      if (chat.dirtyMeta || chat.dirtySummary) {
-        this._flushMeta(chat);
-        if (chat.dirtySummary) this.saveSummary(chat);
-        n += 1;
+      try {
+        if (chat.dirtyMeta || chat.dirtySummary) {
+          this._flushMeta(chat);
+          if (chat.dirtySummary) this.saveSummary(chat);
+          n += 1;
+        }
+      } catch (err) {
+        if (!strict) throw err;
+        errors.push(err);
       }
       if (chat.fd != null) {
-        try { fs.fsyncSync(chat.fd); } catch { /* ignore */ }
+        try { fs.fsyncSync(chat.fd); } catch (err) {
+          if (strict) errors.push(err); // 普通 flush 保留原先 fsync 不抛错的兼容路径。
+        }
       }
     }
-    this._refreshManifestStats();
+    try { this._refreshManifestStats(); } catch (err) {
+      if (!strict) throw err;
+      errors.push(err);
+    }
+    if (errors.length) throw new AggregateError(errors, 'ChatStore flush failed');
     return n;
   }
 
   close() {
     for (const timer of this._saveTimers.values()) clearTimeout(timer);
     this._saveTimers.clear();
-    this.flush();
-    for (const chat of this.chats.values()) this._closeFd(chat);
+    const errors = [];
+    try { this.flush({ strict: true }); } catch (err) { errors.push(err); }
+    for (const chat of this.chats.values()) {
+      try { this._closeFd(chat); } catch (err) { errors.push(err); }
+    }
+    if (errors.length) throw new AggregateError(errors, 'ChatStore close failed');
   }
 
   reload() {
@@ -806,5 +827,4 @@ function normalizeEpisode(raw) {
 }
 
 module.exports = { ChatStore, writeJsonAtomic, readJson, normalizeSummary, normalizeEpisode, normalizeState, padSeq };
-
 

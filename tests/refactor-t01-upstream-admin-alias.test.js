@@ -25,7 +25,7 @@ const { Bot } = compiled.exports;
 const { DEFAULT_CONFIG } = sourceRequire('../infra/config');
 const NOW = Date.parse('2026-11-14T10:00:00Z');
 const KEY = 'wechat:u:fixture-owner';
-const OWNER = { platform: 'wechat', chatType: 'private', chatId: 'fixture-owner', senderId: 'wxid_fixture_owner', senderName: 'FixtureOwner' };
+const OWNER = { platform: 'wechat', chatType: 'private', chatId: 'fixture-owner', senderId: 'wxid_fixture_owner', senderName: 'FixtureOwner', contentSource: 'text' };
 const ALIASES = ['改名', '改名为', '改名成', '改名字', '名字改成'];
 
 function fixture({ granted = true } = {}) {
@@ -42,7 +42,7 @@ function fixture({ granted = true } = {}) {
   const saved = [];
   savedByConfig.set(bot.config, saved);
   return { bot, state, saved, command(text, extra = {}) {
-    return bot.handleAdmin({ msg: { ...OWNER, ...extra.msg }, clean: { text }, key: extra.key || KEY,
+    return bot.handleAdmin({ msg: { ...OWNER, text, ...extra.msg }, clean: { text }, key: extra.key || KEY,
       state: extra.state || state, isMaster: true, nowMs: NOW });
   } };
 }

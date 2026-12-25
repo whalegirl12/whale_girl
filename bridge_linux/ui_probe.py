@@ -64,6 +64,17 @@ def _inspect(request: dict) -> dict:
         return capture(session)
     if action == 'login-action':
         return click(session, str(request.get('operation') or ''))
+    if action == 'update-notice':
+        from .atspi import AtspiWechat
+
+        if session is None or session.status().state != 'running':
+            return {'status': 'unavailable', 'dismissed': False}
+        return AtspiWechat().release_notice_status()
+    if action == 'dismiss-notice':
+        from .notices import dismiss_notice
+        if session.status().state != 'running':
+            return {'status': 'unavailable', 'dismissed': False}
+        return dismiss_notice()
     if action == 'recovery':
         from .atspi import AtspiWechat, _clear
         from .navigator import AtspiNavigationAdapter
