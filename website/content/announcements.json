@@ -1,36 +1,16 @@
 {
   "schema": 1,
-  "manifest_version": 4,
-  "updated_at": "2026-12-25T11:52:28.458Z",
+  "manifest_version": 6,
+  "updated_at": "2026-12-25T13:50:22.955Z",
   "kill": false,
   "config": {
     "popups_enabled": true,
-    "max_popups_per_launch": 3,
+    "max_popups_per_launch": 1,
     "popup_delay_ms": 1200
   },
   "announcements": [
     {
-      "id": "2026-11-25-announcement-launch",
-      "title": "公告功能已上线",
-      "body": "从 4.2.0 起，版本提示、官网域名变更和临时维护都会通过公告通知。\n点顶栏铃铛可以回看历史公告。",
-      "level": "info",
-      "action": "none",
-      "published_at": "2026-11-25T09:00:00Z",
-      "min_version": "4.2.0",
-      "priority": 10
-    },
-    {
-      "id": "2026-11-28-bridge-privilege-420",
-      "title": "4.2.0 更新后微信桥接异常？先重启电脑",
-      "body": "4.2.0 更新后可能因权限问题导致微信无法桥接、软件无法正常使用，目前的解决方法是重启电脑。重启电脑之后如果还遇到类似问题，请加群 554864611 反馈，谢谢。",
-      "level": "warn",
-      "action": "none",
-      "priority": 20,
-      "published_at": "2026-11-27T17:07:55.962Z",
-      "min_version": "4.2.0"
-    },
-    {
-      "id": "2026-12-main-repository-restored",
+      "id": "2026-12-main-repository-restored-startup",
       "title": "鲸鲸主仓库已恢复，感谢大家一路支持",
       "body": "大家好，我是鲸鲸的开发者 Banan1cee。鲸鲸原来的 GitHub 主仓库已经恢复访问了。以后，新版本下载、问题反馈和代码贡献都会回到这里。\n\n仓库打不开的那段时间，谢谢大家一路跟到临时仓库，帮忙测试、发日志、给新人答疑，也谢谢继续提交修复和建议的朋友。正是这些具体的帮忙，让鲸鲸在搬家的这段时间还能继续更新。\n\n现在终于能在原来的仓库和大家见面了。接下来的更新，我们老地方见！ 🐋\n\n打开鲸鲸 GitHub 主仓库\nhttps://github.com/Banan1cee/whale_girl",
       "level": "info",
