@@ -1,28 +1,16 @@
 name: pages
 
-# 静态官网：把 website/ 作为 GitHub Pages 站点发布。
-# GitHub Pages 的「Deploy from a branch」只支持仓库根目录或 /docs，
-# 不能直接选 website/，所以这里用官方 Actions 上传 artifact。
-# 使用前在仓库 Settings → Pages → Build and deployment 里把 Source 设为 GitHub Actions。
+# wgirl.zyyc.cc 继续沿用这里的 DNS 和 HTTPS，仅镜像主仓库发布的静态网页。
 
 on:
   push:
     branches: [main]
     paths:
-      - 'website/**'
       - '.github/workflows/pages.yml'
-      - 'scripts/render-website-releases.js'
-      - 'scripts/build-website.js'
-      - 'scripts/platform-*.js'
-      - 'scripts/fetch-website-data.js'
+      - 'scripts/unpack-public-site.py'
       - 'scripts/wait-pages-artifact.js'
-      - 'scripts/website-support.js'
-      - 'scripts/website-supporters.js'
-  release:
-    types: [published, edited, unpublished, deleted]
   schedule:
-    # 同步公开赞助名单，同时刷新官网的发行与插件数据。
-    - cron: '13,43 * * * *'
+    - cron: '8,23,38,53 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -31,20 +19,8 @@ permissions:
   id-token: write
 
 jobs:
-  refresh-on-release:
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      # Release 事件的 ref 是标签，Pages 环境只允许 main 部署。
-      - run: gh workflow run pages.yml --ref main
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-
   deploy:
-    if: github.event_name != 'release' && github.ref == 'refs/heads/main'
+    if: github.repository == 'whalegirl12/whale_girl' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
       actions: read
@@ -62,23 +38,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
           node-version: '24.24.0'
 
-      - name: 获取发行、插件与公开赞助名单
+      - name: 同步主仓库已发布的静态页面
         run: |
-          node scripts/fetch-website-data.js "$RUNNER_TEMP/website-data.json"
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-      - name: 校验并生成官网所有页面
-        run: |
-          node tests/website-hub.test.js
-          node tests/website-experience.test.js
-          node tests/website-polish.test.js
-          node scripts/build-website.js "$RUNNER_TEMP/website-data.json" "$RUNNER_TEMP/site"
+          set -euo pipefail
+          base='https://banan1cee.github.io/whale_girl'
+          for file in site.sha256 site.tar.gz; do
+            curl --fail --silent --show-error --proto '=https' --retry 3 --max-time 90 \
+              --max-filesize 16777216 "$base/$file?run=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/$file"
+          done
+          python3 scripts/unpack-public-site.py "$RUNNER_TEMP"
 
       - uses: actions/configure-pages@v5
 

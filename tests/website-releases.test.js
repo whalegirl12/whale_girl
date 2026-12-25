@@ -61,9 +61,10 @@ const harshRow = harshHtml.match(/<a class="release-row"[\s\S]*?<\/a>/)[0];
 assert.doesNotMatch(harshRow, /<script/i, '标签片段不能进到页面里');
 
 const pages = fs.readFileSync(path.join(root, '.github/workflows/pages.yml'), 'utf8');
-assert.match(pages, /release:\s*types:\s*\[[^\]]*published/);
-assert.match(pages, /gh workflow run pages\.yml --ref main/);
-assert.match(pages, /fetch-website-data\.js/);
-assert.match(pages, /build-website\.js/);
+assert.match(pages, /https:\/\/banan1cee\.github\.io\/whale_girl/);
+assert.match(pages, /schedule:[\s\S]*cron:/);
+assert.doesNotMatch(pages, /fetch-website-data\.js|build-website\.js/);
+const verify = pages.indexOf('python3 scripts/unpack-public-site.py');
+assert.ok(verify > 0 && verify < pages.indexOf('uses: actions/upload-pages-artifact@'));
 
 console.log('website releases: stable selection, date, escaped HTML and Pages triggers passed');
