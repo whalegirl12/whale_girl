@@ -1,14 +1,16 @@
 # Whale Girl
 
-[![GitHub release](https://img.shields.io/github/v/release/whalegirl12/whale_girl)](https://github.com/whalegirl12/whale_girl/releases/latest)
+> **[Banan1cee/whale_girl](https://github.com/Banan1cee/whale_girl) is back online.** Use the main repository for [new releases](https://github.com/Banan1cee/whale_girl/releases/latest), [issues](https://github.com/Banan1cee/whale_girl/issues) and [pull requests](https://github.com/Banan1cee/whale_girl/pulls). This repository retains [historical downloads](https://github.com/whalegirl12/whale_girl/releases), code and discussions. No reinstall is needed for 4.6.3.
+
+[![GitHub release](https://img.shields.io/github/v/release/Banan1cee/whale_girl)](https://github.com/Banan1cee/whale_girl/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](../LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933)](https://nodejs.org/)
 [![Python](https://img.shields.io/badge/python-3.12-3776AB)](https://www.python.org/)
 [![Wechatauto](https://img.shields.io/badge/wechatauto-1.3.0.10-4B8BBE)](https://pypi.org/project/wechatauto-replica/)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D4)
 
-![GitHub Stars](https://img.shields.io/github/stars/whalegirl12/whale_girl?style=flat-square&label=Stars)<br>
-![GitHub Commits](https://img.shields.io/github/commit-activity/total/whalegirl12/whale_girl?style=flat-square&label=Commits)
+![GitHub Stars](https://img.shields.io/github/stars/Banan1cee/whale_girl?style=flat-square&label=Stars)<br>
+![GitHub Commits](https://img.shields.io/github/commit-activity/total/Banan1cee/whale_girl?style=flat-square&label=Commits)
 
 [中文主文档](../README.md)
 
@@ -16,7 +18,7 @@ A local-first AI companion for WeChat. She replies in group chats, remembers wha
 
 Everything is controlled from the Flutter launcher. On Windows the launcher uses a local named pipe by default. Set `WHALE_DESKTOP_HTTP=1` before starting the launcher to enable HTTP integrations. The optional phone console runs separately; see [its setup guide](../tools/remote-console/README.md).
 
-> **Just want to run it?** Download `whale-girl-*-setup.exe` from [Releases](https://github.com/whalegirl12/whale_girl/releases/latest).
+> **Just want to run it?** Download `whale-girl-*-setup.exe` from [Releases](https://github.com/Banan1cee/whale_girl/releases/latest).
 > The installer includes Node.js, Python 3.12 and the Flutter runtime, so no extra downloads are needed.
 
 ## What it does
@@ -38,7 +40,7 @@ Everything is controlled from the Flutter launcher. On Windows the launcher uses
 
 ## Install and first run
 
-1. Download `whale-girl-*-setup.exe` from [Releases](https://github.com/whalegirl12/whale_girl/releases/latest) and run it.
+1. Download `whale-girl-*-setup.exe` from [Releases](https://github.com/Banan1cee/whale_girl/releases/latest) and run it.
 2. Open the **Whale Girl** desktop shortcut.
 3. In the launcher, open **Settings**, choose a model provider, and enter an API key if required.
 4. Open **WeChat bridge**, select the account, then press **Start**.
@@ -190,7 +192,7 @@ To the extent permitted by applicable law, third-party plugins are provided as-i
 
 ## Download
 
-Only download installers from **GitHub Releases**: <https://github.com/whalegirl12/whale_girl/releases>. Checksums and verification commands are in [`docs/DOWNLOAD.md`](./DOWNLOAD.md).
+Only download installers from **GitHub Releases**: <https://github.com/Banan1cee/whale_girl/releases>. Checksums and verification commands are in [`docs/DOWNLOAD.md`](./DOWNLOAD.md).
 
 ## Code signing policy
 
