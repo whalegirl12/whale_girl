@@ -6,6 +6,18 @@
 >
 > 本仓库保留[历史安装包](https://github.com/whalegirl12/whale_girl/releases)、代码和讨论，今后请在主仓库提交新问题和 PR。4.6.3 用户无需重复安装。若应用内查不到后续更新，请先备份数据，再退出鲸鲸，用主仓库的完整安装包覆盖原目录。
 
+### 想跟大家说几句心里话
+
+仓库打不开的那段时间，我心里其实挺没底的。换了地址，我不知道还有多少人能找到鲸鲸，也不知道大家还愿不愿意陪我继续折腾这条鱼。
+
+这段时间，我最想谢谢的，是那些遇到问题之后还愿意回来告诉我一声的朋友。有时候我以为修好了，你们装上补丁，试了几轮，又带着截图和日志回来，告诉我第一条能发了，过一会儿还是会卡。还有人在群里帮新人找安装包、一步步教他们配置，也有人跟到临时仓库，继续写代码、提 PR。
+
+大家明明只是想养条鱼，最后却陪我一起修了这么久的鱼。谢谢你们这段时间的不离不弃。
+
+今天终于把鲸鲸接回来了。能重新打开这个仓库，我很开心。更开心的是，回来还能见到你们。
+
+—— Banan1cee
+
 [![GitHub release](https://img.shields.io/github/v/release/Banan1cee/whale_girl)](https://github.com/Banan1cee/whale_girl/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-339933)](https://nodejs.org/)
