@@ -128,10 +128,21 @@
           <label>外观 <textarea name="appearance" maxlength="400" rows="2"></textarea></label>
           <label>背景经历 <textarea name="background" maxlength="1000" rows="3"></textarea></label>
           <label>自定义提示词 <textarea name="customPrompt" maxlength="24000" rows="5"></textarea></label>
+          <div class="feature-section">
+            <h3>情绪与主动性</h3>
+            <label>情绪表达（颜文字 / emoji 用量）<input id="emoji-percent" type="range" name="emojiPercent" min="0" max="100" step="5" value="30"><output id="emoji-percent-output" for="emoji-percent">30%</output></label>
+            <small>0% 关闭表情和颜文字；数值越高，说话越爱带颜文字、emoji 和情绪化表达。</small>
+            <label>主动顶嘴（对主人也会表达不同意见） <input type="checkbox" name="masterRoast"></label>
+            <label>主动延伸话题（顺着上一句话继续聊） <input type="checkbox" name="proactive"></label>
+            <label>主动表达观点（会说出自己的看法） <input type="checkbox" name="opinions"></label>
+          </div>
+          <div class="feature-section">
+            <h3>主人身份</h3>
+            <label>主人的昵称（每行一个）<textarea name="masterNames" rows="2" placeholder="例如：示例昵称"></textarea></label>
+            <label>主人的 wxid（每行一个，选填）<textarea name="masterWxids" rows="2" placeholder="没有可留空"></textarea></label>
+            <small>纯 AT-SPI 的私聊按这里填写的昵称认主人；wxid 名单用于带 wxid 的桥接方式，纯 AT-SPI 下留空即可。群里目前无法区分单条消息的发送者。</small>
+          </div>
           <label>主人称呼 <input name="ownerName" maxlength="80"></label>
-          <label>主动顶嘴 <input type="checkbox" name="masterRoast"></label>
-          <label>主动延伸话题 <input type="checkbox" name="proactive"></label>
-          <label>主动表达观点 <input type="checkbox" name="opinions"></label>
           <button class="button primary" type="submit">保存人设</button>
         </form>
       </section>

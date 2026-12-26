@@ -66,7 +66,9 @@ class LinuxSupervisorLifecycleTests(unittest.TestCase):
         spawned = mock.Mock(return_value=FakeProcess(4567))
         runtime.popen = spawned
         stat = '123 (wechat with spaces) S ' + str(os.getpid()) + ' 0 0'
-        with mock.patch('bridge_linux.session.wechat_pids', return_value=[123]), \
+        # 仅在显式允许内存读取时验证托管桥接继承只读句柄；默认路径严禁打开 /proc/<pid>/mem
+        with mock.patch.dict(os.environ, {'WHALE_ALLOW_WECHAT_MEMORY_READ': '1'}), \
+             mock.patch('bridge_linux.session.wechat_pids', return_value=[123]), \
              mock.patch.object(module.Path, 'read_text', return_value=stat), \
              mock.patch.object(module.os, 'open', return_value=42) as opened, \
              mock.patch.object(module.os, 'close') as closed:

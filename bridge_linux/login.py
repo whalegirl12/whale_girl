@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import math
+import os
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -246,24 +247,24 @@ def capture_login_qr(
             "OpenCV, NumPy, and GDK are required for QR detection",
         ) from exc
 
-    controller = X11WindowController()
+    # WeChat's AT-SPI window bounds and Gdk grab coordinates disagree under the
+    # doubled X11 geometry of the isolated display, so a control-relative grab
+    # lands on the wrong patch of pixels. Capture the session root instead and
+    # let the QR detector find the single login code inside the isolated frame.
     def capture_frame():
         try:
-            window = controller.find_main_window(pids[0])
-            native = _gdk_window(window.xid)
-        except X11WindowError as exc:
-            raise AtspiBridgeError(exc.code, str(exc)) from exc
-        items = _login_nodes(probe, pids[0])
-        x, y, width, height = _qr_region(items, window.bounds)
-        image = Gdk.pixbuf_get_from_window(
-            native,
-            x - window.bounds[0],
-            y - window.bounds[1],
-            width,
-            height,
-        )
+            display = Gdk.Display.open(os.environ.get("DISPLAY") or ":99")
+            root = display.get_default_screen().get_root_window() if display is not None else None
+        except Exception as exc:
+            raise AtspiBridgeError("window_capture_unavailable", "cannot open the WeChat display") from exc
+        if root is None:
+            raise AtspiBridgeError("window_capture_unavailable", "cannot open the WeChat display")
+        width, height = root.get_width(), root.get_height()
+        if width <= 0 or height <= 0:
+            raise AtspiBridgeError("window_capture_unavailable", "cannot read the WeChat display geometry")
+        image = Gdk.pixbuf_get_from_window(root, 0, 0, width, height)
         if image is None or (image.get_width(), image.get_height()) != (width, height):
-            raise AtspiBridgeError("window_capture_unavailable", "cannot capture the QR login control")
+            raise AtspiBridgeError("window_capture_unavailable", "cannot capture the QR login display")
         ok, png = image.save_to_bufferv("png", [], [])
         if not ok or not png:
             raise AtspiBridgeError("window_capture_unavailable", "cannot encode the QR login control")

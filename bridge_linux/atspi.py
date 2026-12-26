@@ -54,6 +54,9 @@ class UiNodes:
     frame_bounds: tuple[int, int, int, int] = ()
     editor_bounds: tuple[int, int, int, int] = ()
     send_bounds: tuple[int, int, int, int] = ()
+    # 纯 AT-SPI 看不到消息发送者；群聊只能从标题栏多出来的「群名(N)」成员数标签认出来。
+    is_group: bool = False
+    member_count: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -291,6 +294,41 @@ def _editor_title(item: NodeRef, nodes: list[NodeRef]) -> str:
     return name
 
 
+def _group_member_count(
+    title: str,
+    nodes: list[NodeRef],
+    frame_bounds: tuple[int, int, int, int],
+    editor_bounds: tuple[int, int, int, int],
+) -> Optional[int]:
+    """群聊标题栏有单独的「群名(N)」成员数标签，私聊没有（私聊标题不会带括号数字）。
+
+    只看标题栏区域（编辑框上方、窗口内）的 label，并要求去掉后缀后是纯数字，
+    避免把消息正文里恰好写着「xxx(3)」的消息标签误判成群名。
+    """
+    wanted = _normalize_title(title)
+    if not wanted:
+        return None
+    for item in nodes:
+        if item.role != "label":
+            continue
+        shown = _normalize_title(item.name)
+        if not shown.startswith(wanted):
+            continue
+        tail = shown[len(wanted):].strip()
+        if len(tail) < 3 or tail[0] not in "(（" or tail[-1] not in ")）":
+            continue
+        digits = tail[1:-1].strip()
+        if not digits.isdigit():
+            continue
+        bounds = _bounds(item.node)
+        if frame_bounds and not _inside(bounds, frame_bounds):
+            continue
+        if editor_bounds and bounds[1] + bounds[3] > editor_bounds[1]:
+            continue
+        return int(digits)
+    return None
+
+
 def is_filehelper_title(value: str) -> bool:
     return _normalize_title(value) in FILEHELPER_TITLES
 
@@ -440,12 +478,14 @@ def inspect_wechat_tree(app: Any, expected_chat: str = "") -> UiNodes:
         if len(unique) > 1:
             raise AtspiBridgeError("ambiguous_chat_view", "AT-SPI 同时发现多个可信聊天视图，拒绝选择")
     _, editor, send, message_list, messages, editor_bounds, send_bounds = best[0]
+    title = _editor_title(editor, nodes)
+    member_count = _group_member_count(title, nodes, frame_bounds, editor_bounds)
     return UiNodes(
         application=app,
         input_node=editor.node,
         send_button=send.node,
         message_list=message_list.node,
-        title=_editor_title(editor, nodes),
+        title=title,
         editor_path=editor.path,
         send_path=send.path,
         message_list_path=message_list.path,
@@ -454,6 +494,8 @@ def inspect_wechat_tree(app: Any, expected_chat: str = "") -> UiNodes:
         frame_bounds=frame_bounds,
         editor_bounds=editor_bounds,
         send_bounds=send_bounds,
+        is_group=member_count is not None,
+        member_count=member_count,
     )
 
 
@@ -533,6 +575,8 @@ class AtspiWechat:
                 "receiveReady": bool(nodes.messages),
                 "reason": "ready" if nodes.messages else "empty_history",
                 "currentChat": nodes.title,
+                "isGroup": nodes.is_group,
+                "groupMemberCount": nodes.member_count,
                 "editorPath": list(nodes.editor_path),
                 "sendPath": list(nodes.send_path),
                 "messageListPath": list(nodes.message_list_path),
@@ -557,6 +601,11 @@ class AtspiWechat:
     def read_current_messages(self, expected_chat: str = "") -> tuple[str, tuple[str, ...]]:
         nodes = self.nodes(expected_chat)
         return nodes.title, nodes.messages
+
+    def read_current_chat(self, expected_chat: str = "") -> tuple[str, tuple[str, ...], bool]:
+        """和 read_current_messages 同一份快照，额外带出是否群聊，避免两次读取期间切会话。"""
+        nodes = self.nodes(expected_chat)
+        return nodes.title, nodes.messages, nodes.is_group
 
     def _prepare_mouse_submit(
         self,

@@ -261,7 +261,8 @@ class Supervisor:
             return {}
         token = str(value.get("token") or "")
         expires = float(value.get("expiresAt") or 0)
-        if not re.fullmatch(r"[a-f0-9]{48}", token) or expires <= self.clock():
+        # 兼容自定义配对密钥及永不过期配置（expires == 0）
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", token) or (expires > 0 and expires <= self.clock()):
             try:
                 runtime_pairing_file(self.environ).unlink()
             except OSError:
@@ -377,20 +378,23 @@ class Supervisor:
         environment.pop('WHALE_WECHAT_MEMORY_FD', None)
         environment.pop('WHALE_WECHAT_MEMORY_PID', None)
         if spec.name == 'bridge' and self.config['wechat']['mode'] == 'managed':
-            from .session import wechat_pids
-            candidates = wechat_pids()
-            if len(candidates) == 1:
-                pid = candidates[0]
-                try:
-                    # Only the owning parent opens memory; the bridge inherits a read-only handle.
-                    stat = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
-                    if int(stat[1]) == os.getpid():
-                        reader_fd = os.open(f'/proc/{pid}/mem', os.O_RDONLY)
-                        environment['WHALE_WECHAT_MEMORY_FD'] = str(reader_fd)
-                        environment['WHALE_WECHAT_MEMORY_PID'] = str(pid)
-                        options['pass_fds'] = (reader_fd,)
-                except (OSError, ValueError, IndexError):
-                    pass
+            from .settings import process_memory_disabled
+            # 默认严禁打开微信 /proc/<pid>/mem，仅在显式允许时才继承只读句柄
+            if not process_memory_disabled():
+                from .session import wechat_pids
+                candidates = wechat_pids()
+                if len(candidates) == 1:
+                    pid = candidates[0]
+                    try:
+                        # 仅托管父进程打开只读内存句柄并传递给桥接子进程
+                        stat = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+                        if int(stat[1]) == os.getpid():
+                            reader_fd = os.open(f'/proc/{pid}/mem', os.O_RDONLY)
+                            environment['WHALE_WECHAT_MEMORY_FD'] = str(reader_fd)
+                            environment['WHALE_WECHAT_MEMORY_PID'] = str(pid)
+                            options['pass_fds'] = (reader_fd,)
+                    except (OSError, ValueError, IndexError):
+                        pass
         try:
             process = self.popen(
                 spec.argv,
@@ -806,8 +810,14 @@ class Supervisor:
                     self._schedule_restart(runtime, "start_failed")
 
     def _pairing_create(self) -> dict[str, Any]:
-        token = secrets.token_hex(24)
-        expires = self.clock() + 7 * 24 * 60 * 60
+        # 允许通过 WHALE_PAIRING_TOKEN 指定不过期的自定义配对密钥
+        custom = str(self.environ.get("WHALE_PAIRING_TOKEN") or "").strip()
+        if custom:
+            token = custom
+            expires = 0
+        else:
+            token = secrets.token_hex(24)
+            expires = self.clock() + 7 * 24 * 60 * 60
         self._pairing = {"token": token, "expiresAt": expires}
         write_json(runtime_pairing_file(self.environ), self._pairing)
         self._save_state()
@@ -857,9 +867,15 @@ class Supervisor:
             marker = read_json(bridge_ready_file(self.environ), {})
             wanted = str((load_project_config(self.config_path).get('wechat') or {}).get('account') or '')
             from .daemon import _safe_label
+            from .settings import process_memory_disabled
+            # 禁读进程内存时以 AT-SPI 就绪作为桥接账号恢复依据，不再强依赖解密数据库
+            bridge_ready_ok = (
+                marker.get('database') is True
+                or (process_memory_disabled() and marker.get('atspi') is True)
+            )
             checks['account'] = bool(
                 bridge and bridge.process and bridge.process.poll() is None
-                and marker.get('pid') == bridge.pid and marker.get('database') is True
+                and marker.get('pid') == bridge.pid and bridge_ready_ok
                 and marker.get('account') and ui.get('loggedIn') is True
                 and 0 <= self.clock() - float(marker.get('at') or 0) <= 30
                 and (not wanted or marker.get('account') == _safe_label(wanted))

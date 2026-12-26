@@ -280,6 +280,8 @@ function summary(config) {
     opinions: config.persona.opinions !== false,
     masterRoast: Boolean(config.persona.masterRoast),
     name: config.persona.name,
+    // 补回主人称呼，避免远程控制台 /console/identity 回读为空并覆盖已有设置
+    ownerName: config.persona.ownerName || '主人',
     age: config.persona.age,
     job: config.persona.job,
     appearance: config.persona.appearance,

@@ -498,7 +498,14 @@ async function loadIdentity() {
     if (input?.type === 'checkbox') input.checked = value;
     else if (input) input.value = value;
   }
+  syncEmojiPercent();
   identityForm.hidden = false;
+}
+
+function syncEmojiPercent() {
+  const input = identityForm.elements.namedItem('emojiPercent');
+  const output = byId('emoji-percent-output');
+  if (input && output) output.textContent = `${input.value}%`;
 }
 
 async function loadModelSettings() {
@@ -1440,10 +1447,12 @@ for (const [page, title] of pages) {
 }
 byId('load-editor').addEventListener('click', () => run(loadEditor));
 byId('load-identity').addEventListener('click', () => run(loadIdentity));
+identityForm.elements.namedItem('emojiPercent').addEventListener('input', syncEmojiPercent);
 identityForm.addEventListener('submit', event => {
   event.preventDefault();
   const values = Object.fromEntries(new FormData(identityForm));
   for (const input of identityForm.querySelectorAll('input[type="checkbox"]')) values[input.name] = input.checked;
+  values.emojiPercent = Number(identityForm.elements.namedItem('emojiPercent').value);
   run(async () => {
     await request(token, '/console/identity', values);
     notice('人设已保存。');
@@ -1547,7 +1556,8 @@ byId('pair-form').addEventListener('submit', event => {
   event.preventDefault();
   const key = pairingKey.value.trim();
   run(async () => {
-    if (!/^[a-f0-9]{48}$/.test(key)) throw new Error('请粘贴电脑端的完整配对密钥。');
+    // 与后端一致：允许 8~64 位自定义配对密钥及默认 48 位十六进制密钥
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(key)) throw new Error('请粘贴电脑端的完整配对密钥。');
     const result = await request(key, '/console/status');
     token = key;
     storedToken(token);

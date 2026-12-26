@@ -154,6 +154,26 @@ function acceptsSetting(value, kind, max, step) {
   return Number.isFinite(value) && value >= kind && value <= max && (step !== 1 || Number.isInteger(value));
 }
 
+// 人设表单把颜文字用量存成 chat.emojiChance（0~1）；这里回显的是按内核
+// emojiChanceFor 的优先级算出的实际概率，避免内核默认值导致界面显示 0% 而实际仍会发。
+function effectiveEmojiPercent(persona, config) {
+  const level = String(config?.persona?.emojiLevel || persona?.emoji || '正常');
+  if (level === '关') return 0;
+  const explicit = Number(config?.chat?.emojiChance);
+  const chance = Number.isFinite(explicit) && explicit > 0
+    ? Math.min(1, explicit)
+    : ({ 少: 0.12, 正常: 0.3, 多: 0.65 }[level] ?? 0.3);
+  return Math.round(chance * 100);
+}
+
+// 主人名单按行拆开；重复项去掉，空行忽略。两项都是字符串，校验失败返回 null。
+function cleanMasterList(value, maxItems, maxLength) {
+  if (typeof value !== 'string') return null;
+  const items = [...new Set(value.split(/\r?\n/).map(item => item.trim()).filter(Boolean))];
+  if (items.length > maxItems || items.some(item => item.length > maxLength)) return null;
+  return items;
+}
+
 for (const [, , fields] of configGroups) {
   for (const [key, , min, max, step] of fields) {
     settings.set(key, {
@@ -305,7 +325,8 @@ function project(status, presets, persona, features) {
 function createConsole({ token, whalePort = 8787, controlLauncher = launcherControl, managedOffline = false,
   discoverWhalePort = false, pairingExpiresAt = 0, linuxRuntime = process.env.WHALE_LINUX_RUNTIME === '1',
   desktopPassword, kernelViaLauncher = false }) {
-  if (!/^[a-f0-9]{48}$/.test(token)) throw new Error('Invalid console pairing key');
+  // 同步支持自定义配对密钥（8~64 位字母数字下划线连字符）与默认 48 位十六进制密钥
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(token)) throw new Error('Invalid console pairing key');
   if (!Number.isInteger(whalePort) || whalePort < 1 || whalePort > 65535) throw new Error('Invalid Whale Girl port');
   const expected = Buffer.from('Bearer ' + token);
   const desktop = createDesktopProxy({ enabled: linuxRuntime, control: controlLauncher,
@@ -996,23 +1017,51 @@ function createConsole({ token, whalePort = 8787, controlLauncher = launcherCont
 
   async function identity(req) {
     if (req.method === 'GET') {
-      const { persona } = await whale('/api/persona');
-      return Object.fromEntries([...identityFields].map(([key, rule]) => [key, typeof rule === 'boolean'
+      const [{ persona }, { config }] = await Promise.all([whale('/api/persona'), whale('/api/config')]);
+      const result = Object.fromEntries([...identityFields].map(([key, rule]) => [key, typeof rule === 'boolean'
         ? groupBoolean(persona?.[key], rule) : cleanText(persona?.[key], rule)]));
+      result.emojiPercent = effectiveEmojiPercent(persona, config);
+      const master = persona?.master || config?.persona?.master || {};
+      result.masterNames = Array.isArray(master.names) ? master.names.join('\n') : '';
+      result.masterWxids = Array.isArray(master.wxids) ? master.wxids.join('\n') : '';
+      return result;
     }
     const data = await parseBody(req, 144000);
     const entries = Object.entries(data);
-    if (entries.length === 0 || entries.some(([key, value]) => {
+    if (entries.length === 0) throw fail(400, '人设字段不正确或超出字数限制。');
+    const personaData = {};
+    const masterPatch = {};
+    for (const [key, value] of entries) {
+      if (key === 'emojiPercent') {
+        if (!Number.isInteger(value) || value < 0 || value > 100) {
+          throw fail(400, '情绪表达用量应在 0% 到 100% 之间。');
+        }
+        personaData.emojiChance = value / 100;
+        // emoji='关' 会让 emojiChanceFor 直接返回 0（显式概率不生效）；
+        // 从关调到非零时要把 level 移出“关”，调回 0 时则必须同时设“关”。
+        personaData.emoji = value === 0 ? '关' : '正常';
+        continue;
+      }
+      if (key === 'masterNames' || key === 'masterWxids') {
+        const wxids = key === 'masterWxids';
+        const list = cleanMasterList(value, 20, wxids ? 120 : 80);
+        if (!list) throw fail(400, '主人身份格式不正确：每行一个，昵称最多 80 字、wxid 最多 120 字，最多 20 个。');
+        masterPatch[wxids ? 'persona.master.wxids' : 'persona.master.names'] = list;
+        continue;
+      }
       const rule = identityFields.get(key);
-      return typeof rule === 'boolean' ? typeof value !== 'boolean' :
-        !rule || typeof value !== 'string' || value.length > rule;
-    })) {
-      throw fail(400, '人设字段不正确或超出字数限制。');
+      if (typeof rule === 'boolean' ? typeof value !== 'boolean' : !rule || typeof value !== 'string' || value.length > rule) {
+        throw fail(400, '人设字段不正确或超出字数限制。');
+      }
+      personaData[key] = value;
     }
     if (writing) throw fail(409, '有一项更改正在保存，请稍后再试。');
     writing = true;
     try {
-      await whale('/api/persona', data);
+      // master 名单不在 applyPersonaPatch 的字段里，要通过配置补丁写进 persona.json；
+      // 其余字段（含 emojiChance/emoji）继续走 /api/persona，内核会负责持久化与热生效。
+      if (Object.keys(personaData).length) await whale('/api/persona', personaData);
+      if (Object.keys(masterPatch).length) await whale('/api/config', { patch: masterPatch });
       return { saved: true };
     } finally { writing = false; }
   }

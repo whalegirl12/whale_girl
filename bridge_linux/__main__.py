@@ -156,6 +156,9 @@ def main(argv=None) -> int:
         pid = launch_wechat(client.executable) if args.launch else args.pid
         memory_keys = 0
         if args.memory_scan:
+            from .settings import load_config, process_memory_disabled
+            if process_memory_disabled(load_config()):
+                raise RuntimeError("已禁用微信进程内存读取（如需临时启用请显式设置 WHALE_ALLOW_WECHAT_MEMORY_READ=1）")
             if not pid:
                 raise RuntimeError("内存扫描需要 --pid，或与 --launch 一起使用")
             if not accounts:

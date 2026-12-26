@@ -1,3 +1,4 @@
+import os
 import unittest
 from unittest import mock
 
@@ -11,7 +12,9 @@ class KeyProbeTests(unittest.TestCase):
             self.assertEqual(kwargs['max_bytes'], 2048 * 1024 * 1024)
             kwargs['diagnostics'].update(scanComplete=False, budgetExhausted=True)
             return {}
-        with mock.patch.object(key_probe, 'check_client_version', return_value=ClientInfo('wechat', '4.1.13.29')), \
+        # 显式开启内存读取以验证旧探测路径的预算与覆盖率汇报
+        with mock.patch.dict(os.environ, {'WHALE_ALLOW_WECHAT_MEMORY_READ': '1'}), \
+             mock.patch.object(key_probe, 'check_client_version', return_value=ClientInfo('wechat', '4.1.13.29')), \
              mock.patch.object(key_probe, '_wechat_pids', return_value=[123]), \
              mock.patch.object(key_probe, 'find_accounts', return_value=[]), \
              mock.patch.object(key_probe, 'select_account_for_process', return_value=object()), \
@@ -24,7 +27,8 @@ class KeyProbeTests(unittest.TestCase):
         self.assertTrue(result['scan']['budgetExhausted'])
 
     def test_denied_memory_never_runs_scanner_or_logs_account(self):
-        with mock.patch.object(key_probe, 'check_client_version', return_value=ClientInfo('wechat', '4.1.13.29')), \
+        with mock.patch.dict(os.environ, {'WHALE_ALLOW_WECHAT_MEMORY_READ': '1'}), \
+             mock.patch.object(key_probe, 'check_client_version', return_value=ClientInfo('wechat', '4.1.13.29')), \
              mock.patch.object(key_probe, '_wechat_pids', return_value=[123]), \
              mock.patch.object(key_probe, 'find_accounts', return_value=[]), \
              mock.patch.object(key_probe, 'select_account_for_process', return_value=object()), \
@@ -39,6 +43,7 @@ class KeyProbeTests(unittest.TestCase):
         scan.assert_not_called()
 
     def test_multiple_processes_are_not_guessed(self):
-        with mock.patch.object(key_probe, 'check_client_version', return_value=ClientInfo('wechat', '4.1.13.29')), \
+        with mock.patch.dict(os.environ, {'WHALE_ALLOW_WECHAT_MEMORY_READ': '1'}), \
+             mock.patch.object(key_probe, 'check_client_version', return_value=ClientInfo('wechat', '4.1.13.29')), \
              mock.patch.object(key_probe, '_wechat_pids', return_value=[1, 2]):
             self.assertEqual(key_probe.probe()['reason'], 'wechat_process_not_unique')
