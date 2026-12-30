@@ -57,36 +57,125 @@ class _LauncherShellState extends State<LauncherShell> with WindowListener {
     super.dispose();
   }
 
+  /// 托盘右键「停止鲸鲸」「退出鲸鲸」会先写 data/tray-exit.request 再关窗口：
+  /// 那是用户已经明确选了退出，不再弹「最小化到后台 / 退出鲸鲸」选择框。
+  /// 超过 20 秒的标记视为上次残留，忽略。
+  Future<bool> _consumeTrayExitRequest() async {
+    final file = File(p.join(
+        controller.platform.rootDirectory, 'data', 'tray-exit.request'));
+    try {
+      if (!file.existsSync()) return false;
+      final age = DateTime.now().difference(file.lastModifiedSync());
+      file.deleteSync();
+      return age.inSeconds <= 20;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// 关闭询问：标题 + 两个可点选项（'minimize' = 最小化到后台，'exit' = 退出鲸鲸）。
+  /// 用应用内统一的 LauncherDialog（跟其它弹窗同一套 surface/圆角/字体）。
+  Future<String?> _showCloseDialog() {
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black.withValues(alpha: 0.55),
+      builder: (dialogContext) {
+        final c = LauncherTheme.of(dialogContext).colors;
+        return PopScope(
+          canPop: false,
+          child: LauncherDialog(
+            width: 330,
+            scrollable: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                const H2('关闭鲸鲸', role: 'dialog'),
+                const SizedBox(height: 14),
+                _CloseChoiceTile(
+                  icon: Icons.minimize_rounded,
+                  title: '最小化到后台',
+                  subtitle: '窗口关掉，只留托盘图标在后台运行',
+                  onTap: () => Navigator.pop(dialogContext, 'minimize'),
+                ),
+                const SizedBox(height: 8),
+                _CloseChoiceTile(
+                  icon: Icons.power_settings_new_rounded,
+                  title: '退出鲸鲸',
+                  subtitle: '后台的内核和微信桥接也一起关掉',
+                  tone: c.bad,
+                  onTap: () => Navigator.pop(dialogContext, 'exit'),
+                ),
+              ],
+            ),
+            actions: <Widget>[
+              LauncherButton('取消',
+                  onPressed: () => Navigator.pop(dialogContext, 'cancel')),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   void onWindowClose() async {
     if (_closing) return;
     _closing = true;
-    var stopLinuxRuntime = false;
-    if (controller.platform.usesManagedRuntime &&
-        await controller.platform.linuxCloseAction() == 'ask') {
-      if (!mounted) { _closing = false; return; }
-      final choice = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('关闭鲸鲸'),
-          content: const Text('关闭窗口后是否继续后台运行？'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('继续后台运行')),
-            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('停止运行')),
-          ],
-        ),
-      );
-      if (choice == null) { _closing = false; return; }
-      stopLinuxRuntime = choice;
-    }
-    final saved = await AutoSaveForm.flushAll();
-    if (!saved) {
-      // 保存失败或超时时保留窗口，让用户能看到失败提示并重试。
+    var exiting = false;
+    try {
+      var stopLinuxRuntime = false;
+      if (Platform.isWindows && !await _consumeTrayExitRequest()) {
+        if (!mounted) return;
+        // 窗口最小化时从任务栏「关闭窗口」也会走到这里：先把窗口还原，选择框才看得见。
+        if (await windowManager.isMinimized()) {
+          await windowManager.restore();
+        }
+        await windowManager.show();
+        await windowManager.focus();
+        if (!mounted) return;
+        final choice = await _showCloseDialog();
+        if (choice == null || choice == 'cancel') return;
+        if (choice == 'minimize') {
+          // 最小化到后台：窗口直接关掉（隐藏，不在任务栏留按钮），只留托盘图标 + 内核/桥接在后台跑。
+          await windowManager.hide();
+          return;
+        }
+      }
+      if (controller.platform.usesManagedRuntime &&
+          await controller.platform.linuxCloseAction() == 'ask') {
+        if (!mounted) return;
+        final choice = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('关闭鲸鲸'),
+            content: const Text('关闭窗口后是否继续后台运行？'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('继续后台运行')),
+              TextButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('停止运行')),
+            ],
+          ),
+        );
+        if (choice == null) return;
+        stopLinuxRuntime = choice;
+      }
+      final saved = await AutoSaveForm.flushAll();
+      if (!saved) {
+        // 保存失败或超时时保留窗口，让用户能看到失败提示并重试。
+        return;
+      }
+      await controller.shutdownForExit(stopLinuxRuntime: stopLinuxRuntime);
+      exiting = true;
+    } finally {
+      // 取消 / 最小化 / 保存失败后恢复，下一次点 X 仍能弹出选择。
       _closing = false;
-      return;
     }
-    await controller.shutdownForExit(stopLinuxRuntime: stopLinuxRuntime);
-    exit(0);
+    if (exiting) exit(0);
   }
 
   LauncherAppController get controller => widget.controller;
@@ -1103,6 +1192,86 @@ class _Footer extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// 关闭询问里的一个选项行：图标徽章 + 标题/说明，悬停时底色和描边跟着主题高亮。
+class _CloseChoiceTile extends StatefulWidget {
+  const _CloseChoiceTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.tone,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final Color? tone;
+
+  @override
+  State<_CloseChoiceTile> createState() => _CloseChoiceTileState();
+}
+
+class _CloseChoiceTileState extends State<_CloseChoiceTile> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = LauncherTheme.of(context);
+    final c = theme.colors;
+    final tone = widget.tone ?? c.accent;
+    final radius = BorderRadius.circular(theme.tokens.buttonRadius);
+    return Material(
+      color: _hover ? c.ghostHover : c.surface3,
+      borderRadius: radius,
+      child: InkWell(
+        borderRadius: radius,
+        onTap: widget.onTap,
+        onHover: (value) => setState(() => _hover = value),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(
+                color: _hover
+                    ? tone.withValues(alpha: 0.55)
+                    : Colors.transparent),
+          ),
+          child: Row(children: <Widget>[
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: tone.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(widget.icon, size: 17, color: tone),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(widget.title,
+                      style: TextStyle(
+                          color: c.text,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          height: 1.2)),
+                  const SizedBox(height: 2),
+                  Text(widget.subtitle,
+                      style: TextStyle(
+                          color: c.muted, fontSize: 11, height: 1.3)),
+                ],
+              ),
+            ),
+          ]),
+        ),
       ),
     );
   }

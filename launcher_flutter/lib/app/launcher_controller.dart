@@ -961,6 +961,42 @@ class LauncherAppController extends ChangeNotifier {
     _kernel = null;
     await _shutdownKernel(kernel);
     await _releaseDesktopIpc(null);
+    if (platform.isWindows) await _stopUnownedRuntimeOnExit();
+  }
+
+  /// 退出时把不是本启动器拉起来的内核/桥接也停掉（例如外部脚本/托盘拉起的）。
+  /// shutdownForExit 只停自己拥有的进程；不补这一步的话，点「退出鲸鲸」后外部内核/桥接
+  /// 还在跑，看上去就像没退干净。按状态里的内核 PID 和桥接自己写的 data/bridge-ready.json
+  /// 里的 PID 精确结束，不按进程名误杀别的程序。
+  Future<void> _stopUnownedRuntimeOnExit() async {
+    final snap = snapshot;
+    // 先桥接后内核，和正常停止顺序一致。
+    if (!snap.bridgeOwned) {
+      final pid = _readJsonInt(
+          p.join(platform.dataDirectory, 'bridge-ready.json'), 'pid');
+      if (pid > 0) {
+        try {
+          Process.killPid(pid);
+        } catch (_) {}
+      }
+    }
+    if (snap.nodeUp && !kernelOwned && snap.kernelPid > 0) {
+      try {
+        Process.killPid(snap.kernelPid);
+      } catch (_) {}
+    }
+  }
+
+  int _readJsonInt(String path, String key) {
+    try {
+      final file = File(path);
+      if (!file.existsSync()) return 0;
+      final decoded = jsonDecode(file.readAsStringSync());
+      if (decoded is Map && decoded[key] is num) {
+        return (decoded[key] as num).toInt();
+      }
+    } catch (_) {}
+    return 0;
   }
 
   Future<void> restartAll() async {

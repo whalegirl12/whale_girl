@@ -32,9 +32,9 @@ Future<void> main() async {
       backgroundColor: Platform.isWindows ? null : Colors.transparent,
       skipTaskbar: false,
     );
-    // Windows keeps the native close path. Linux intercepts once so the
-    // configured keep-running/stop-runtime choice can be applied before exit.
-    await windowManager.setPreventClose(Platform.isLinux);
+    // 拦截窗口关闭：Windows 点 × 时由 onWindowClose 先弹「最小化到后台 / 退出鲸鲸」，
+    // Linux 走同一入口按 keep-running/stop-runtime 设置处理。不拦截就只能原生直接关掉。
+    await windowManager.setPreventClose(Platform.isLinux || Platform.isWindows);
     await windowManager.waitUntilReadyToShow(options, () async {
       await windowManager.show();
       await windowManager.focus();
