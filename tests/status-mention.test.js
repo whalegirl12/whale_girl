@@ -68,10 +68,11 @@ test('所有小时均不注入随机生活背景', () => {
   cleanup();
 });
 
-test('保留当前日期但不再给模型注入消息具体时刻', () => {
+test('保留当前日期，私聊带当前时刻和消息时间戳（2026-12-30 恢复时间感）', () => {
   const { config, cleanup } = makeConfig();
   const sys = promptAt(config, new Date(2026, 9, 26, 15, 42, 0));
   assert.match(sys, /2026年10月26日/, '当前日期仍然可用');
-  assert.doesNotMatch(sys, /15:42/, '消息时间不注入模型正文');
+  assert.match(sys, /现在时刻：15:42（下午）/, '当前时刻放在本轮状态尾部，不进 system');
+  assert.match(sys, /\[10-26 15:42\] 在吗/, '私聊消息前带发送时间');
   cleanup();
 });

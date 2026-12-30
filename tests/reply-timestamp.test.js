@@ -4,16 +4,17 @@ const assert = require('node:assert/strict');
 const { stripInternalTimestamps } = require('../src/core/text');
 const { buildTurns } = require('../src/core/context');
 
-test('私聊群聊的历史与当前正文都不附加时间或间隔，原始 ts 不修改', () => {
-  for (const chatType of ['private', 'group']) {
-    const msg = { chatType, chatId: 'test', senderId: 'peer', text: '现在', ts: 1800000000000 };
-    const history = [{ role: 'user', text: '之前', ts: msg.ts - 86400000 }];
-    const turns = buildTurns(msg, history);
-    const body = JSON.stringify(turns);
-    assert.doesNotMatch(body, /\[\d{2}-\d{2} \d{2}:\d{2}\]|间隔约/);
-    assert.match(body, /之前/);
-    assert.equal(msg.ts, 1800000000000);
-  }
+test('私聊历史与当前按需带 [MM-DD HH:mm] 时间戳，群聊不注入，原始 ts 不修改', () => {
+  const msg = { chatType: 'private', chatId: 'test', senderId: 'peer', text: '现在', ts: 1800000000000 };
+  const history = [{ role: 'user', text: '之前', ts: msg.ts - 86400000 }];
+  const turns = buildTurns(msg, history);
+  const body = JSON.stringify(turns);
+  assert.match(body, /\[\d{2}-\d{2} \d{2}:\d{2}\] 之前/, '跨天的历史消息要带时间戳');
+  assert.match(body, /\[\d{2}-\d{2} \d{2}:\d{2}\] 现在/, '当前消息带时间戳');
+  assert.equal(msg.ts, 1800000000000, '原始 ts 不改');
+
+  const group = buildTurns({ ...msg, chatType: 'group' }, history);
+  assert.doesNotMatch(JSON.stringify(group), /\[\d{2}-\d{2} \d{2}:\d{2}\]/, '群聊事件资料不注入时间戳');
 });
 
 test('超长群聊历史压缩仍能解析事件，不因 history 参数遮蔽模块而崩溃', () => {

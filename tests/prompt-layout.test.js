@@ -100,7 +100,7 @@ test('日期行只在 system 里出现一次，跟着 now 走（不写死年份�
   assert.match(sys1, /具体时间和所在地由本轮搜索 Agent 提供/);
 });
 
-test('历史与当前消息不注入时间戳，跨天也只保留消息顺序', () => {
+test('私聊历史按需带时间戳（首条/隔5分钟/跨天），跨天消息仍保留', () => {
   const at = (day, h, m) => new Date(2026, 10, day, h, m, 0).getTime();
   const history = [
     { role: 'user', name: '阿甲', uid: 'a', text: '九点那条', ts: at(3, 9, 0) },
@@ -111,7 +111,13 @@ test('历史与当前消息不注入时间戳，跨天也只保留消息顺序',
   const turns = buildTurns({ chatType: 'private', senderName: '小海', text: '现在这条', ts: at(3, 9, 10) }, history, '', '');
   const text = turns.map((t) => t.content).join('\n');
 
-  assert.doesNotMatch(text, /\[\d{2}-\d{2} \d{2}:\d{2}\]/);
+  assert.deepEqual(turns.map((t) => t.content), [
+    '[11-03 09:00] 九点那条',
+    '一分钟后',
+    '[11-03 09:06] 六分钟后',
+    '[11-04 00:10] 跨天那条',
+    '[11-03 09:10] 现在这条',
+  ]);
   for (const item of history) assert.ok(text.includes(item.text));
   assert.ok(text.endsWith('现在这条'));
 });
@@ -126,8 +132,8 @@ test('同一条消息当「当前」和当「历史」，时间戳字符串完�
   }).prompt;
 
   const stamps = (s) => (s.match(/\[\d{2}-\d{2} \d{2}:\d{2}\]/g) || []);
-  assert.deepEqual(stamps(asCurrent), []);
-  assert.deepEqual(stamps(asHistory), []);
+  assert.deepEqual(stamps(asCurrent), ['[11-03 15:48]']);
+  assert.deepEqual(stamps(asHistory), ['[11-03 15:48]']);
 });
 
 test('当前消息顺序固定：正文 → 记忆块 → 本轮状态', () => {

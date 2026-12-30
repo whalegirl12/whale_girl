@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 162 | 第二天早上开机，她发的第一条还是「晚安，今天聊得挺好」，分不清昨晚和今天；模型也不知道现在几点、两条消息隔了多久 | 4.6.4 把消息时间戳和当前时刻都从提示词里拿掉了，只剩 system 里一行「今天是…」 | 私聊 buildTurns 用 makeStamper 按需给消息加 `[MM-DD HH:mm]`（首条 / 隔 5 分钟 / 跨天）；本轮状态加「现在时刻：HH:mm（时段）」；TIME_RULES 说明时间戳只用来判断间隔、不写进回复 | 4.6.4 | tests/prompt-layout.test.js、tests/prompt-runtime-date.test.js、tests/reply-timestamp.test.js、tests/status-mention.test.js |
 | 160 | 语音试发一直显示等待，重启桥接也不结束 | 已认领的请求仍然等旧桥接回写，最长等 200 秒 | 追踪接收请求的桥接进程，分阶段显示进度，支持取消，试发合成最多等 30 秒 | 4.6.2 | tests/test_voice_send_test.py、launcher_flutter/test/voice_upgrade_test.dart |
 | 159 | 语音播完还在录音，或还没开始录音就回退文字 | 启动参数不匹配，录音按键结构大小不对，窗口识别组件初始化后可能收不到播放结束通知 | 按安装位置解析任务，修正按键结构，核对播放位置和时长后才松键 | 4.6.2 | tests/test_voice_upgrade.py、tests/test_voice_media.py |
 | 158 | 升级后音色列表为空、原虚拟声卡无法选中 | 在线列表失败时缺少内置选项，旧版设备编号与新版格式不同 | 提供内置音色，按模型保留选择，精确匹配旧设备编号 | 4.6.2 | tests/test_voice_upgrade.py、launcher_flutter/test/voice_upgrade_test.dart |

@@ -129,20 +129,26 @@ function buildTurns(msg, history, memoryBlock = '', tailBlock = '', timeZone = '
     if (!trimmed) return;
     turns.push({ role, content: trimmed });
   };
+  // 4.6.4 原版把消息时间戳整个去掉了：模型只剩 system 里一行「今天是…」，
+  // 不知道现在几点、也不知道两条消息隔了多久。它会把 21 小时前（凌晨）的聊天
+  // 和刚收到的消息当成同一段在聊（实测把昨晚的对话说成「今天聊得挺好」）。
+  // 这里恢复按需打点：首条 / 隔 5 分钟以上 / 跨天 的消息前带 [MM-DD HH:mm]，
+  // 和「本轮状态」里的当前时刻配合，模型才分得清刚才、昨天和隔了多久。
+  const stamp = makeStamper(timeZone);
   for (const m of past) {
     if (m.error || !m.text) continue;
+    const mark = stamp(m.ts);
     if (m.role === 'assistant') {
-      push('assistant', m.text);
+      push('assistant', mark + m.text);
       if (m.server_tool_calls && turns.at(-1)?.role === 'assistant') turns.at(-1).server_tool_calls = m.server_tool_calls;
     } else {
-      push('user', m.text);
+      push('user', mark + m.text);
     }
   }
   // 保证最后一条是当前用户消息，并明确这是当前事件而非历史。
   const current = msg.cleanText || msg.text;
   const currentBody = String(current || '');
-  // 收集等待只读桥接计时器，不把内部接收时间拼进模型正文。
-  push('user', currentBody);
+  push('user', stamp(msg.ts) + currentBody);
   // 记忆块和本轮状态都不参与上面 1,800 字的单条截断（预算由 memory / persona 层控制）
   if (memory) {
     const last = turns[turns.length - 1];
