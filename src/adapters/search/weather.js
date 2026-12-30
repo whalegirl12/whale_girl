@@ -17,8 +17,26 @@ function wmoText(code) {
   return WMO[n] || (Number.isFinite(n) ? '天气代码' + n : '未知');
 }
 
+/**
+ * 地名清洗：路由/关键词常把需求词一起塞进来——「成都 天气」「成都天气预报」
+ * 「成都今天气温」。整串丢给 geocoding 会查不到，天气 provider 直接空返回，
+ * 最后只能退回 Bing 泛搜出一堆别的城市。这里把尾部的需求词剥掉再查。
+ */
+function tidyCity(raw) {
+  let name = String(raw || '').trim().slice(0, 80);
+  name = name.replace(/[，,。.、;；:：!！?？\s]+/g, ' ').trim();
+  // 多剥几轮：「成都 今天 天气」这种中间夹着时间词的写法
+  for (let i = 0; i < 3; i++) {
+    const before = name;
+    name = name.replace(/(今天|明天|后天|昨天|现在|今晚|早上|上午|中午|下午|晚上|周末)\s*$/g, '').trim();
+    name = name.replace(/(天气预报|天气情况|天气|气温|温度|预报|怎么样|如何|冷不冷|热不热|下雨|下雪)\s*$/g, '').trim();
+    if (name === before) break;
+  }
+  return name.trim();
+}
+
 async function geocodeCity(city, opts = {}) {
-  const name = String(city || '').trim().slice(0, 80);
+  const name = tidyCity(city);
   if (!name) return null;
   return cache.get('geo:' + name.toLowerCase(), async shared => {
     const data = await getJson('https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(name)
@@ -78,4 +96,4 @@ async function weatherResult(city, opts = {}) {
   }, opts);
 }
 
-module.exports = { geocodeCity, ipCity, weatherResult, weatherSnippet, wmoText };
+module.exports = { geocodeCity, ipCity, weatherResult, weatherSnippet, wmoText, tidyCity };

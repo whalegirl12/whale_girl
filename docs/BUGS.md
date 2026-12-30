@@ -9,6 +9,7 @@
 
 | # | 现象 | 根因 | 修复 | 版本 | 回归测试 |
 | --- | --- | --- | --- | --- | --- |
+| 161 | 问「成都 天气」查不到当地天气，答出一堆别的城市 | 路由/关键词把需求词和地名一起塞进 city（「成都 天气」「成都天气预报」「成都 今天 气温」），整串丢给 open-meteo geocoding 查不到，weatherResult 返回空，最后退化成 Bing 泛搜 | geocodeCity 前先 tidyCity()：统一标点空白，循环剥掉尾部的时间词和需求词（天气/气温/预报/怎么样/冷不冷/下雨…），再按清洗后的地名查 geocoding | 4.6.4 | tests/weather.test.js |
 | 160 | 语音试发一直显示等待，重启桥接也不结束 | 已认领的请求仍然等旧桥接回写，最长等 200 秒 | 追踪接收请求的桥接进程，分阶段显示进度，支持取消，试发合成最多等 30 秒 | 4.6.2 | tests/test_voice_send_test.py、launcher_flutter/test/voice_upgrade_test.dart |
 | 159 | 语音播完还在录音，或还没开始录音就回退文字 | 启动参数不匹配，录音按键结构大小不对，窗口识别组件初始化后可能收不到播放结束通知 | 按安装位置解析任务，修正按键结构，核对播放位置和时长后才松键 | 4.6.2 | tests/test_voice_upgrade.py、tests/test_voice_media.py |
 | 158 | 升级后音色列表为空、原虚拟声卡无法选中 | 在线列表失败时缺少内置选项，旧版设备编号与新版格式不同 | 提供内置音色，按模型保留选择，精确匹配旧设备编号 | 4.6.2 | tests/test_voice_upgrade.py、launcher_flutter/test/voice_upgrade_test.dart |

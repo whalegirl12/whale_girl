@@ -43,6 +43,38 @@ test('天气代码翻译表覆盖主要天气', () => {
   assert.match(wmoText(12345), /12345/, '没见过的代码也要给个能看的说法');
 });
 
+test('城市名裹着「天气/今天」等需求词时先清洗再地理编码（「拉萨 天气」→「拉萨」）', async (t) => {
+  const { tidyCity, geocodeCity } = require('../src/adapters/search/weather');
+  assert.equal(tidyCity('拉萨 天气'), '拉萨');
+  assert.equal(tidyCity('拉萨天气预报'), '拉萨');
+  assert.equal(tidyCity('拉萨 今天 气温'), '拉萨');
+  assert.equal(tidyCity(' 哈尔滨，明天 冷不冷？'), '哈尔滨');
+  assert.equal(tidyCity('   '), '');
+
+  const { EventEmitter } = require('node:events');
+  const https = require('node:https');
+  const urls = [];
+  t.mock.method(https, 'get', (url, opts, callback) => {
+    urls.push(decodeURIComponent(String(url)));
+    const req = new EventEmitter();
+    req.destroy = () => {};
+    queueMicrotask(() => {
+      const res = new EventEmitter();
+      Object.assign(res, { statusCode: 200, headers: {}, complete: true });
+      callback(res);
+      res.emit('data', Buffer.from(JSON.stringify({ results: [
+        { name: '拉萨', admin1: '西藏', latitude: 29.65, longitude: 91.1, timezone: 'Asia/Shanghai' },
+      ] })));
+      res.emit('end');
+    });
+    return req;
+  });
+  const place = await geocodeCity('拉萨 天气');
+  assert.equal(place?.name, '拉萨', '地理编码应按清洗后的地名查到结果');
+  assert.equal(urls.length, 1);
+  assert.match(urls[0], /name=拉萨&/, '请求 geocoding 时不能把「天气」一起塞进 name');
+});
+
 test('没配城市时按 IP 猜，失败可恢复且成功缓存（离线 transport fixture）', async (t) => {
   const { ipCity } = require('../src/adapters/websearch');
   const { EventEmitter } = require('node:events');
